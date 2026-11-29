@@ -23,4 +23,7 @@
                       QuantumDynamix.Interop/**/*.cs"
              Exclude="**/bin/**;**/obj/**" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="QuantumDynamix.Mathematics/QuantumDynamix.Mathematics.csproj" />
+  </ItemGroup>
 </Project>

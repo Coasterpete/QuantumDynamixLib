@@ -2,8 +2,8 @@
 
 **QuantumDynamixLib** is a standalone C#/.NET engineering SDK for coaster
 mathematics, geometry, physics, and track authoring. The SDK's Release artifacts
-are a compiled DLL and companion XML API documentation. NuGet is an optional
-distribution format.
+include the engineering DLL, its companion mathematics DLL, and XML API
+documentation. NuGet is an optional distribution format.
 
 **QUANTUM DYNAMIX** is planned as a separate desktop application that the
 project owner will develop in its own repository. The application will own the
@@ -29,9 +29,12 @@ documentation.
 dotnet build QuantumDynamixLib.csproj --configuration Release -p:GenerateDocumentationFile=true
 ```
 
-The default output is `bin/Release/net10.0/QuantumDynamixLib.dll`. Keep the
-matching `QuantumDynamixLib.xml` alongside it for IntelliSense. Include the MIT
-license when redistributing the artifacts. [MIT License](LICENSE)
+The default output is `bin/Release/net10.0`. Distribute
+`QuantumDynamixLib.dll` with `QuantumDynamix.Mathematics.dll`, its generated
+`QuantumDynamixLib.deps.json`, the matching `QuantumDynamixLib.xml` for
+IntelliSense, and the MIT license. The public SDK types retain their original
+namespace and assembly. The shared mathematics assembly has no engineering or
+platform dependencies. [Shared mathematics](docs/SplineTimelineFoundation.md#shared-mathematics-assembly) · [MIT License](LICENSE)
 
 ### Reference the compiled DLL
 
@@ -42,7 +45,7 @@ a sibling project from the SDK repository root.
 dotnet new console --name QuantumDynamixDemo --output ../QuantumDynamixDemo --framework net10.0
 ```
 
-Copy the DLL and XML documentation to an `sdk/` folder beside the consumer's
+Copy both DLLs and the XML documentation to an `sdk/` folder beside the consumer's
 project file and add the following inside its `<Project>` element. For the
 separate application, use the same form with the path to the selected SDK
 release.
@@ -53,11 +56,23 @@ release.
     <HintPath>sdk/QuantumDynamixLib.dll</HintPath>
     <Private>true</Private>
   </Reference>
+  <Reference Include="QuantumDynamix.Mathematics">
+    <HintPath>sdk/QuantumDynamix.Mathematics.dll</HintPath>
+    <Private>true</Private>
+  </Reference>
 </ItemGroup>
 ```
 
 `HintPath` is relative to the consumer's project file. `Private` copies the
-assembly to the consumer's build output. [MSBuild assembly references](https://learn.microsoft.com/en-us/visualstudio/msbuild/common-msbuild-project-items#reference)
+assemblies to the consumer's build output. For an already-compiled
+framework-dependent application, distribute both DLLs next to its executable
+and include the SDK's new dependency manifest in the host's dependency list.
+The following launch uses the existing application DLL and its original
+runtime configuration. [MSBuild assembly references](https://learn.microsoft.com/en-us/visualstudio/msbuild/common-msbuild-project-items#reference) · [Default probing](https://learn.microsoft.com/en-us/dotnet/core/dependency-loading/default-probing)
+
+```powershell
+dotnet exec --additional-deps ./QuantumDynamixLib.deps.json ./ExistingApplication.dll
+```
 
 ### Use the public API
 
@@ -71,14 +86,16 @@ programs and follow any shared setup instructions. [Usage examples](#usage-examp
 dotnet run --project ../QuantumDynamixDemo/QuantumDynamixDemo.csproj
 ```
 
-Record the SDK release used by each application build. When upgrading, review
-API and numerical behavior changes, rebuild the consumer, and run its
-integration tests with the new DLL.
+Record the SDK release and companion mathematics version used by each
+application build. When upgrading, test the deployed set of assemblies and
+dependency manifests together.
 
 For optional NuGet distribution, pack `QuantumDynamixLib.csproj` in Release
-with XML documentation enabled and set `PackageVersion` to the intended
-release version. Consumers can reference that version with `PackageReference`
-when the package is available from a configured feed. [.NET packing documentation](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-pack)
+with XML documentation enabled. Use a prerelease suffix such as
+`--version-suffix phaseb.1` while its mathematics dependency is a prerelease.
+A feed serving the SDK package must also serve the matching
+`QuantumDynamix.Mathematics` package. Consumers can reference the SDK version
+with `PackageReference`. [Mathematics package bootstrap](docs/SplineTimelineFoundation.md#local-package-bootstrap) · [.NET packing documentation](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-pack)
 
 ### Develop and test the SDK
 

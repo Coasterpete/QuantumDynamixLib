@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using QuantumDynamix.Math.Functions;
+using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.Splines;
 
@@ -86,89 +87,11 @@ public sealed class SplineDefinition
     {
         Check.Argument(parameter, Minimum, Maximum, side);
         if (derivativeOrder < 0 || derivativeOrder > Degree + 3) { throw new ArgumentOutOfRangeException(nameof(derivativeOrder)); }
-        int span;
-        if (parameter == Maximum)
-        {
-            span = ControlPointCount - 1;
-            while (span > Degree && knots[span] == Maximum) { span--; }
-        }
-        else if (parameter == Minimum)
-        {
-            span = Degree;
-            while (span + 1 < ControlPointCount && knots[span + 1] == Minimum) { span++; }
-        }
-        else
-        {
-            int low = Degree;
-            int high = ControlPointCount;
-            while (low + 1 < high)
-            {
-                int middle = low + (high - low) / 2;
-                if (knots[middle] < parameter || (side != EvaluationSide.Left && knots[middle] == parameter)) { low = middle; }
-                else { high = middle; }
-            }
-            span = low;
-        }
-        // Work only on the p+1 local basis functions; differentiate the degree recurrence.
-        int p = Degree;
-        int first = span - p;
-        int columns = p + 2;
-        long bufferLength = (derivativeOrder + 1L) * columns;
-        const int MaximumStackEntries = 128;
-        Span<double> previous = bufferLength <= MaximumStackEntries
-            ? stackalloc double[(int)bufferLength] : new double[bufferLength];
-        Span<double> current = bufferLength <= MaximumStackEntries
-            ? stackalloc double[(int)bufferLength] : new double[bufferLength];
-        // Each pass overwrites a growing region. Inactive cells and the right sentinel stay zero.
-        previous.Clear();
-        current.Clear();
-        previous[p] = 1;
-        for (int degree = 1; degree <= p; degree++)
-        {
-            for (int local = p - degree; local <= p; local++)
-            {
-                int i = first + local;
-                double left = knots[i + degree] - knots[i];
-                double right = knots[i + degree + 1] - knots[i + 1];
-                current[local] = (left == 0 ? 0 : (parameter - knots[i]) / left * previous[local])
-                    + (right == 0 ? 0 : (knots[i + degree + 1] - parameter) / right * previous[local + 1]);
-                for (int order = 1; order <= System.Math.Min(degree, derivativeOrder); order++)
-                {
-                    int index = order * columns + local;
-                    int previousIndex = index - columns;
-                    current[index] = (left == 0 ? 0 : degree / left * previous[previousIndex])
-                        - (right == 0 ? 0 : degree / right * previous[previousIndex + 1]);
-                }
-            }
-            Span<double> reusable = previous;
-            previous = current;
-            current = reusable;
-        }
-        double[] denominator = new double[derivativeOrder + 1];
-        for (int order = 0; order <= derivativeOrder; order++)
-        {
-            int row = order * columns;
-            for (int j = 0; j <= p; j++) { denominator[order] += previous[row + j] * scaledWeights[first + j]; }
-        }
-        if (!(denominator[0] > 0) || !double.IsFinite(denominator[0])) { throw new ArithmeticException("Rational denominator is not resolvable."); }
-        double[,] rational = new double[derivativeOrder + 1, p + 1];
-        for (int order = 0; order <= derivativeOrder; order++)
-        {
-            int row = order * columns;
-            for (int j = 0; j <= p; j++)
-            {
-                double numerator = previous[row + j] * scaledWeights[first + j];
-                double binomial = 1;
-                for (int k = 1; k <= order; k++)
-                {
-                    binomial *= (double)(order - k + 1) / k;
-                    numerator -= binomial * denominator[k] * rational[order - k, j];
-                }
-                rational[order, j] = numerator / denominator[0];
-                if (!double.IsFinite(rational[order, j])) { throw new ArithmeticException("Spline basis derivative exceeds finite range."); }
-            }
-        }
-        return new(first, rational);
+        long entries = (derivativeOrder + 1L) * (Degree + 1);
+        double[] values = new double[entries];
+        int first = SplineBasis.Evaluate(knots, scaledWeights, Degree, parameter,
+            side == EvaluationSide.Left, derivativeOrder, values);
+        return new(first, Degree + 1, derivativeOrder, values);
     }
 
     public double WrapParameter(double parameter)
@@ -185,10 +108,26 @@ public sealed class SplineDefinition
 /// <summary>Read-only local basis values and derivatives; coefficient indices begin at FirstControlPoint.</summary>
 public sealed class SplineBasisSample
 {
-    private readonly double[,] values;
+    private readonly double[] values;
     public int FirstControlPoint { get; }
-    public int Count => values.GetLength(1);
-    public int DerivativeOrder => values.GetLength(0) - 1;
-    internal SplineBasisSample(int first, double[,] values) { FirstControlPoint = first; this.values = values; }
-    public double this[int order, int localControlPoint] => values[order, localControlPoint];
+    public int Count { get; }
+    public int DerivativeOrder { get; }
+
+    internal SplineBasisSample(int first, int count, int derivativeOrder, double[] values)
+    {
+        FirstControlPoint = first;
+        Count = count;
+        DerivativeOrder = derivativeOrder;
+        this.values = values;
+    }
+
+    public double this[int order, int localControlPoint]
+    {
+        get
+        {
+            if ((uint)order > (uint)DerivativeOrder || (uint)localControlPoint >= (uint)Count)
+            { throw new IndexOutOfRangeException(); }
+            return values[order * Count + localControlPoint];
+        }
+    }
 }

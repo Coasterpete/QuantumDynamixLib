@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using QuantumDynamix.Math.Functions;
 using QuantumDynamix.Math.Numerics;
+using QuantumDynamix.Mathematics;
 using QuantumDynamix.Splines.Curves;
 
 namespace QuantumDynamix.Geometry;
@@ -78,29 +79,22 @@ public sealed class ArcLengthMap
         double low = parameters[index];
         double high = parameters[index + 1];
         double parameter = low + (high - low) * ((station - stations[index]) / (stations[index + 1] - stations[index]));
-        double residual = double.PositiveInfinity;
-        double error = errors[index];
-        int iterations = 0;
-        for (int iteration = 1; iteration <= maximumIterations; iteration++)
+        Inversion inversion = BracketedInversion.Solve(low, high, parameter, tolerance, maximumIterations, x =>
         {
-            iterations = iteration;
-            QuadratureResult partial = IntegrateSpan(parameters[index], parameter);
-            residual = stations[index] + partial.Value - station;
-            error = errors[index] + partial.EstimatedAbsoluteError;
-            if (System.Math.Abs(residual) + error <= tolerance) { return new(parameter, residual, error, iteration); }
-            if (residual > 0) { high = parameter; } else { low = parameter; }
-            double speed = Curve.Evaluate(parameter, EvaluationSide.Right).FirstDerivative.Length;
-            double next = speed > 0 ? parameter - residual / speed : double.NaN;
-            if (!double.IsFinite(next) || next <= low || next >= high) { next = low + (high - low) / 2; }
-            if (!(next > low && next < high)) { break; }
-            parameter = next;
+            QuadratureResult partial = IntegrateSpan(parameters[index], x);
+            return (stations[index] + partial.Value - station, errors[index] + partial.EstimatedAbsoluteError);
+        }, x => Curve.Evaluate(x, EvaluationSide.Right).FirstDerivative.Length);
+        if (inversion.Converged)
+        {
+            return new(inversion.Parameter, inversion.Residual, inversion.EstimatedError, inversion.Iterations);
         }
-        double combinedError = System.Math.Abs(residual) + error;
+
+        double combinedError = System.Math.Abs(inversion.Residual) + inversion.EstimatedError;
         throw new NumericalConvergenceException(FormattableString.Invariant(
-            $"Arc-length inversion for station {station:R} m failed after {iterations} iterations. The spline parameter bracket is [{low:R}, {high:R}]. The absolute station residual plus estimated length error is {combinedError:R} m against a limit of {tolerance:R} m."),
-            iterations, combinedError)
+            $"Arc-length inversion for station {station:R} m failed after {inversion.Iterations} iterations. The spline parameter bracket is [{inversion.Low:R}, {inversion.High:R}]. The absolute station residual plus estimated length error is {combinedError:R} m against a limit of {tolerance:R} m."),
+            inversion.Iterations, combinedError)
         {
-            ParameterInterval = (low, high),
+            ParameterInterval = (inversion.Low, inversion.High),
             ResidualBudget = ("Absolute station residual plus arc-length error estimate", "m", tolerance)
         };
     }

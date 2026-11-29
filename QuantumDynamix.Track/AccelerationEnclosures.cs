@@ -1,6 +1,7 @@
 using System;
 using QuantumDynamix.Math.Functions;
 using QuantumDynamix.Math.Timelines;
+using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.Track;
 
@@ -67,17 +68,7 @@ internal static class AccelerationEnclosures
         if (easing.Kind is EasingKind.Sine or EasingKind.Cosine)
         {
             Interval angle = new Interval(System.Math.PI, System.Math.BitIncrement(System.Math.PI)) * Interval.Point(0.25) * argument;
-            Interval squared = angle * angle;
-            Interval term = angle;
-            Interval sum = angle;
-            // On [0, pi/4], consecutive partial sums enclose sine by the alternating-series remainder.
-            for (int index = 1; index <= 8; index++)
-            {
-                term = term * squared / Interval.Point(2 * index * (2 * index + 1));
-                sum = index % 2 == 0 ? sum + term : sum - term;
-            }
-            Interval nextTerm = term * squared / Interval.Point(18 * 19);
-            var sine = new Interval(System.Math.Max(0, (sum - nextTerm).Low), sum.High);
+            Interval sine = Interval.SineFirstOctant(angle);
             return (Interval.Two * sine * sine).Unit();
         }
 
@@ -133,38 +124,4 @@ internal static class AccelerationEnclosures
         return (square * square * polynomial).Unit();
     }
 
-    private readonly record struct Interval(double Low, double High)
-    {
-        internal static Interval Half => Point(0.5);
-        internal static Interval One => Point(1);
-        internal static Interval Two => Point(2);
-        internal static Interval Point(double value) => new(value, value);
-        internal Interval Unit() => new(System.Math.Clamp(Low, 0, 1), System.Math.Clamp(High, 0, 1));
-
-        public static Interval operator +(Interval a, Interval b)
-        {
-            if (a == Point(0)) { return b; }
-            if (b == Point(0)) { return a; }
-            return Outward(a.Low + b.Low, a.High + b.High);
-        }
-
-        public static Interval operator -(Interval a, Interval b) => a + new Interval(-b.High, -b.Low);
-
-        public static Interval operator *(Interval a, Interval b)
-        {
-            if (a == Point(0) || b == Point(0)) { return Point(0); }
-            if (a == One) { return b; }
-            if (b == One) { return a; }
-            return Hull(a.Low * b.Low, a.Low * b.High, a.High * b.Low, a.High * b.High);
-        }
-
-        public static Interval operator /(Interval numerator, Interval positiveDenominator) =>
-            Hull(numerator.Low / positiveDenominator.Low, numerator.Low / positiveDenominator.High,
-                numerator.High / positiveDenominator.Low, numerator.High / positiveDenominator.High);
-
-        private static Interval Hull(double a, double b, double c, double d) =>
-            Outward(System.Math.Min(System.Math.Min(a, b), System.Math.Min(c, d)), System.Math.Max(System.Math.Max(a, b), System.Math.Max(c, d)));
-
-        private static Interval Outward(double lower, double upper) => new(System.Math.BitDecrement(lower), System.Math.BitIncrement(upper));
-    }
 }

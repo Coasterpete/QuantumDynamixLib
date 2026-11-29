@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace QuantumDynamix.Math.Numerics;
+namespace QuantumDynamix.Mathematics;
 
 internal readonly record struct LinearEquation(double[] Row, double Target);
 internal readonly record struct LeastSquaresSolution(double[]? Values, bool Infeasible, int Rank, int ConstraintRank,

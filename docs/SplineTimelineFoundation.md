@@ -272,3 +272,130 @@ Mathematical references:
 - [Gauss–Kronrod quadrature](https://www.boost.org/doc/libs/1_86_0/libs/math/doc/html/math_toolkit/gauss_kronrod.html).
 - [Double-reflection rotation-minimizing frames](https://www.microsoft.com/en-us/research/publication/computation-rotation-minimizing-frames/).
 - [Weighted spline smoothing](https://ftp.cs.wisc.edu/Approx/smooth.pdf).
+
+
+## Shared mathematics assembly
+
+The SDK retains its existing public spline, scalar-function, integration, and
+engineering types in `QuantumDynamixLib.dll`. The companion
+`QuantumDynamix.Mathematics.dll` owns the shared local polynomial and rational
+basis recurrence, embedded Gauss–Kronrod rule, bracketed inverse, pivoted QR,
+fixed-knot fitting and fairing systems, easing and piecewise selection, sided
+continuity comparisons, and interval operators. Its private kernel contracts
+are visible to the SDK and `PD.Geometry`. The assembly targets `net10.0` and
+has no external dependencies.
+
+The extraction began at SDK revision
+`5aa8b86d9f8192a37cfbcf3f266dfc8f63ef5365` and uses the Phase B changes in the
+`QuantumDynamix.Mathematics` directory. The baseline was also tested with the
+owner's pending vehicle-mechanics work present. The vehicle code was outside
+the extraction. Use the base revision together with the reviewed Phase B
+source. The base revision by itself predates the assembly.
+
+| Artifact | Value |
+| --- | --- |
+| Package | `QuantumDynamix.Mathematics.0.1.0-phaseb.1.nupkg` |
+| Assembly version | `0.1.0.0` |
+| Original local package SHA-256 | `36EF1E8C6F54D83230FE57D96346FA4510AFA5ACA4CD94B9F63BFBAF60D41FCA` |
+| Packaged DLL SHA-256 | `0000A2106DDA81376B9DBA3A2438BD1840D789383B893D7608D376B114EFC9C1` |
+| Normalized kernel source manifest SHA-256 | `39ACA703604645CC9049311D5DCCCEAACBA0FDB058C068C8EF3362B502CF15FC` |
+| License | MIT, copyright © 2026 Peter D. Violas. The complete notice is included as `LICENSE`. |
+
+The source manifest uses sorted root-level `.cs` and `.csproj` filenames,
+one `filename:sha256` row per file, with lowercase SHA-256 values and LF line
+endings in both the inputs and the UTF-8 manifest. The SDK wrappers and
+distribution changes are recorded by the accompanying source diff.
+
+### Local package bootstrap
+
+Use .NET SDK **10.0.404** in the QuantumDynamixLib checkout containing the
+approved Phase B source. Run this command when creating the local feed. A
+checkout of ProjectPD can restore the exact package from that feed or from
+an equivalent owner-supplied artifact.
+
+```powershell
+$package = 'artifacts/phase-b/feed/QuantumDynamix.Mathematics.0.1.0-phaseb.1.nupkg'
+if (!(Test-Path -LiteralPath $package)) {
+    dotnet pack QuantumDynamix.Mathematics/QuantumDynamix.Mathematics.csproj -c Release -o artifacts/phase-b/feed
+}
+Get-FileHash -LiteralPath $package
+```
+
+Keep the original versioned artifact. The local feed is ignored by Git. For
+the archival build above, the initial source used CRLF in the mathematics
+project and source files, the original checkout path, and the base commit as
+the generated source revision. A payload rebuild can be compared using the
+DLL SHA-256. NuGet ZIP entry timestamps can change the outer package hash.
+An independent repack of the original DLL matched the original archive
+byte for byte after restoring only its entry timestamps. To verify in memory,
+pack again under `artifacts/phase-b/verification/repack` and use this Python
+script. It leaves both packages untouched.
+
+```python
+from hashlib import sha256
+from pathlib import Path
+from struct import pack_into, unpack_from
+from zipfile import ZipFile
+
+candidate = Path("artifacts/phase-b/verification/repack/QuantumDynamix.Mathematics.0.1.0-phaseb.1.nupkg")
+data = bytearray(candidate.read_bytes())
+with ZipFile(candidate) as archive:
+    directory = archive.start_dir
+    for entry in archive.infolist():
+        stamp = {
+            "LICENSE": (2026, 11, 17, 11, 46, 6),
+            "lib/net10.0/QuantumDynamix.Mathematics.dll": (2026, 11, 29, 15, 45, 30),
+        }.get(entry.filename, (2026, 11, 29, 10, 45, 32))
+        year, month, day, hour, minute, second = stamp
+        time = (hour << 11) | (minute << 5) | (second // 2)
+        date = ((year - 1980) << 9) | (month << 5) | day
+        pack_into("<HH", data, entry.header_offset + 10, time, date)
+        pack_into("<HH", data, directory + 12, time, date)
+        directory += 46 + sum(unpack_from("<HHH", data, directory + 28))
+digest = sha256(data).hexdigest()
+assert digest == "36ef1e8c6f54d83230fe57d96346fa4510afa5aca4cd94b9f63bfbaf60d41fca", digest
+print(digest)
+```
+
+### SDK compatibility
+
+The original 582-case suite, including the pre-existing vehicle tests,
+passed before and after extraction in Debug and Release. A fixture consumer
+compiled against the old SDK retained its public signature hash and numerical
+fixture results after swapping in the new SDK and its companion. A separate
+framework-dependent console consumer with no custom assembly resolution ran
+the old and new SDK using the same compiled DLL. For the new deployment,
+`dotnet exec --additional-deps QuantumDynamixLib.deps.json ExistingApplication.dll`
+declared the companion to the original application's host. Simply placing the
+additional DLL beside an unchanged application manifest raised
+`FileNotFoundException`. [SDK distribution instructions](../README.md#reference-the-compiled-dll)
+
+### SDK performance comparison
+
+An x64 Release consumer measured the same six-control weighted cubic spline,
+two-transition easing timeline, 24 fit samples, and scalar smoothing case on
+an Intel Core i7-14700KF, Windows 11 Pro build 26300, with .NET 10.0.15.
+Tiered compilation was disabled and the process used one logical processor.
+The consumer warmed each operation for up to 400 calls, recorded five
+batch timings and current-thread managed allocation deltas, and reported
+the median time per call. The ranges below are from two alternating baseline
+and candidate runs with the same compiled consumer.
+
+| Operation | Baseline µs | Phase B µs | Baseline → Phase B managed B/op |
+| --- | ---: | ---: | ---: |
+| Spline construction | 0.292–0.416 | 0.389–0.412 | 1,248 → 1,248 |
+| Basis through third order | 0.165–0.171 | 0.127 | 256 → 192 |
+| Spatial jet | 0.228–0.232 | 0.196 | 344 → 280 |
+| Length-map construction | 75.103–75.125 | 82.905–83.202 | 67,345 → 51,025 |
+| Distance inversion | 55.894–56.273 | 61.654–61.890 | 50,855 → 38,658 |
+| Timeline evaluation | 0.074 | 0.081 | 0 → 0 |
+| Scalar fitting | 10.916–11.065 | 10.629–10.742 | 19,808 → 19,600 |
+| Scalar smoothing | 119.290–119.354 | 116.728–119.769 | 210,715 → 179,499 |
+
+Separate probes measured bare sine quadrature at 1.377 → 1.394 µs, sided
+spline speed at 0.221 → 0.188 µs, and quadrature over a spline interval at
+22.298 → 24.465 µs. These localize the measured slowdown to the composed
+spline quadrature workload without establishing a single cause. A stack
+scratch-buffer change made the spline-jet workload slower and was discarded.
+The final SDK preserves the same quadrature rule, speed integrand and
+inversion contract.

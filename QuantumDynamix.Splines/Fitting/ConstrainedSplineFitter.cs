@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using QuantumDynamix.Math;
 using QuantumDynamix.Math.Functions;
-using QuantumDynamix.Math.Numerics;
+using QuantumDynamix.Mathematics;
 using QuantumDynamix.Splines.Curves;
 
 namespace QuantumDynamix.Splines.Fitting;
@@ -28,17 +28,8 @@ public static class ConstrainedSplineFitter
         ArgumentNullException.ThrowIfNull(samples);
         ValidateTolerance(constraintTolerance);
         ScalarFitSample[] data = samples.ToArray();
-        double[,] matrix = new double[data.Length, definition.ControlPointCount];
-        double[] rhs = new double[data.Length];
-        for (int i = 0; i < data.Length; i++)
-        {
-            Check.Finite(data[i].Value, nameof(samples));
-            if (!double.IsFinite(data[i].Weight) || data[i].Weight <= 0) { throw new ArgumentOutOfRangeException(nameof(samples), "Sample weights must be positive and finite."); }
-            double[] row = Row(definition, data[i].Parameter, 0, EvaluationSide.Automatic);
-            double weight = System.Math.Sqrt(data[i].Weight);
-            for (int j = 0; j < row.Length; j++) { matrix[i, j] = weight * row[j]; }
-            rhs[i] = weight * data[i].Value;
-        }
+        (double[,] matrix, double[] rhs) = SplineSystems.Data(data.Select(s => (s.Parameter, s.Value, s.Weight)).ToArray(),
+            definition.ControlPointCount, parameter => Row(definition, parameter, 0, EvaluationSide.Automatic));
         List<LinearEquation> equations = Equations(definition, constraints ?? Array.Empty<ScalarFitConstraint>());
         return SolveScalar(definition, matrix, rhs, equations, null, constraintTolerance);
     }

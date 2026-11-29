@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using QuantumDynamix.Math.Functions;
+using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.Math.Timelines;
 
@@ -107,13 +108,7 @@ public sealed class Region
         ReadOnlySpan<double> absoluteTolerances)
     {
         int requiredOrder = absoluteTolerances.Length - 1;
-        int lastComparableOrder = System.Math.Min(requiredOrder, System.Math.Min(left.DerivativeOrder, right.DerivativeOrder));
-        int matchingOrder = -1;
-        for (int order = 0; order <= lastComparableOrder; order++)
-        {
-            if (System.Math.Abs(left.Derivative(order) - right.Derivative(order)) > absoluteTolerances[order]) { break; }
-            matchingOrder = order;
-        }
+        int matchingOrder = ScalarCheck.Continuity(left.ToKernel(), right.ToKernel(), absoluteTolerances);
         return new(coordinate, left, right, requiredOrder, matchingOrder);
     }
 }

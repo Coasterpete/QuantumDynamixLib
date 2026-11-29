@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.Math.Functions;
 
@@ -40,6 +40,10 @@ public readonly record struct ScalarJet
         return order switch { 0 => Value, 1 => first, 2 => second, _ => third };
     }
 
+    internal KernelJet ToKernel() => new(Value, first, second, third, DerivativeOrder);
+    internal static ScalarJet FromKernel(KernelJet jet) =>
+        new(jet.Value, jet.RawFirst, jet.RawSecond, jet.RawThird, jet.DerivativeOrder);
+
     internal ScalarJet Transform(double offset, double amplitude, double argumentScale) => new(
         offset + amplitude * Value, amplitude * argumentScale * first,
         amplitude * argumentScale * argumentScale * second,
@@ -60,82 +64,48 @@ public interface IScalarFunction
 /// <summary>Caller-defined mathematics; derivatives and sided limits are supplied by the caller.</summary>
 public sealed class CustomFunction : IScalarFunction
 {
-    private readonly Func<double, EvaluationSide, ScalarJet> evaluate;
-    public double Minimum { get; }
-    public double Maximum { get; }
-    public IReadOnlyList<double> Breakpoints { get; }
+    internal KernelCustomFunction Kernel { get; }
+    public double Minimum => Kernel.Minimum;
+    public double Maximum => Kernel.Maximum;
+    public IReadOnlyList<double> Breakpoints => Kernel.Breakpoints;
 
     public CustomFunction(double minimum, double maximum, Func<double, EvaluationSide, ScalarJet> evaluate,
         IEnumerable<double>? breakpoints = null)
     {
         Check.Interval(minimum, maximum);
         ArgumentNullException.ThrowIfNull(evaluate);
-        Minimum = minimum;
-        Maximum = maximum;
-        this.evaluate = evaluate;
-        double[] points = (breakpoints ?? Array.Empty<double>()).ToArray();
-        if (points.Any(x => !double.IsFinite(x) || x <= minimum || x >= maximum)
-            || !points.SequenceEqual(points.Distinct().Order()))
-        {
-            throw new ArgumentException("Breakpoints must be distinct, ordered, and strictly inside the domain.", nameof(breakpoints));
-        }
-        Breakpoints = Array.AsReadOnly(points);
+        Kernel = new(minimum, maximum, (point, side) => evaluate(point, (EvaluationSide)side).ToKernel(), breakpoints);
     }
 
-    public ScalarJet Evaluate(double argument, EvaluationSide side = EvaluationSide.Automatic)
-    {
-        Check.Argument(argument, Minimum, Maximum, side);
-        return evaluate(argument, side);
-    }
+    public ScalarJet Evaluate(double argument, EvaluationSide side = EvaluationSide.Automatic) =>
+        ScalarJet.FromKernel(Kernel.Evaluate(argument, (KernelSide)side));
 }
 
-internal static class BreakpointMapping
+internal sealed class ScalarFunctionBridge(IScalarFunction function) : IKernelFunction
 {
-    internal static Dictionary<double, double> UniqueSources(IEnumerable<(double Mapped, double Source)> points)
+    internal static IKernelFunction Wrap(IScalarFunction function) => function switch
     {
-        // When rounding merges breakpoints, the mapped coordinate cannot identify a unique source.
-        return points.GroupBy(point => point.Mapped)
-            .Where(group => group.Count() == 1)
-            .ToDictionary(group => group.Key, group => group.First().Source);
-    }
+        CustomFunction custom => custom.Kernel,
+        EasingFunction easing => easing.Kernel,
+        RiseHoldFallEnvelope envelope => envelope.Kernel,
+        Timelines.FunctionSegment segment => segment.Kernel,
+        Timelines.ScalarTimeline timeline => timeline.Kernel,
+        _ => new ScalarFunctionBridge(function)
+    };
+
+    public double Minimum => function.Minimum;
+    public double Maximum => function.Maximum;
+    public IReadOnlyList<double> Breakpoints => function.Breakpoints;
+    public KernelJet Evaluate(double argument, KernelSide side) => function.Evaluate(argument, (EvaluationSide)side).ToKernel();
 }
 
 internal static class Check
 {
-    internal static void Finite(double value, string name)
-    {
-        if (!double.IsFinite(value)) { throw new ArgumentOutOfRangeException(name, "Value must be finite."); }
-    }
-
-    internal static void Interval(double minimum, double maximum)
-    {
-        Finite(minimum, nameof(minimum));
-        Finite(maximum, nameof(maximum));
-        if (!(maximum > minimum) || !double.IsFinite(maximum - minimum))
-        {
-            throw new ArgumentException("Resolve a finite, strictly positive interval.");
-        }
-    }
-
-    internal static void Argument(double value, double minimum, double maximum, EvaluationSide side)
-    {
-        if (!Enum.IsDefined(side)) { throw new ArgumentOutOfRangeException(nameof(side)); }
-        if (!double.IsFinite(value) || value < minimum || value > maximum)
-        {
-            throw new ArgumentOutOfRangeException(nameof(value), "Argument lies outside the finite function domain.");
-        }
-    }
-
-    internal static bool Near(double a, double b, double tolerance) =>
-        System.Math.Abs(a - b) <= tolerance * System.Math.Max(1, System.Math.Max(System.Math.Abs(a), System.Math.Abs(b)));
-
-    internal static int Continuity(ScalarJet left, ScalarJet right, double tolerance = 1e-10)
-    {
-        int available = System.Math.Min(left.DerivativeOrder, right.DerivativeOrder);
-        for (int i = 0; i <= available; i++)
-        {
-            if (!Near(left.Derivative(i), right.Derivative(i), tolerance)) { return i - 1; }
-        }
-        return available;
-    }
+    internal static void Finite(double value, string name) => ScalarCheck.Finite(value, name);
+    internal static void Interval(double minimum, double maximum) => ScalarCheck.Interval(minimum, maximum);
+    internal static void Argument(double value, double minimum, double maximum, EvaluationSide side) =>
+        ScalarCheck.Argument(value, minimum, maximum, (KernelSide)side);
+    internal static bool Near(double a, double b, double tolerance) => ScalarCheck.Near(a, b, tolerance);
+    internal static int Continuity(ScalarJet a, ScalarJet b, double tolerance = 1e-10) =>
+        ScalarCheck.Continuity(a.ToKernel(), b.ToKernel(), tolerance);
 }

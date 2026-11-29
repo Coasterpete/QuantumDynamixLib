@@ -4,7 +4,7 @@ using System.Linq;
 using QuantumDynamix.Geometry;
 using QuantumDynamix.Math;
 using QuantumDynamix.Math.Functions;
-using QuantumDynamix.Math.Numerics;
+using QuantumDynamix.Mathematics;
 using QuantumDynamix.Splines.Curves;
 
 namespace QuantumDynamix.Splines.Fitting;
@@ -160,20 +160,7 @@ public static class SplineSmoothing
                 ? new(null, new(FitStatus.Infeasible, "Strength zero preserves the original, which conflicts with the requested constraints.", 0, 0, 0, maximum))
                 : new(new(definition, coefficients), new(FitStatus.Success, "Strength zero preserves the original exactly.", 0, 0, 0, maximum));
         }
-        double[,] matrix = new double[2 * rows.Count, coefficients.Length];
-        double[] rhs = new double[2 * rows.Count];
-        for (int i = 0; i < rows.Count; i++)
-        {
-            FairingRow row = rows[i];
-            double dataScale = System.Math.Sqrt(row.Weight);
-            double roughScale = System.Math.Sqrt(row.Weight * row.RoughnessWeight) * System.Math.Sqrt(settings.Strength);
-            for (int j = 0; j < coefficients.Length; j++)
-            {
-                matrix[2 * i, j] = row.Value[j] * dataScale;
-                matrix[2 * i + 1, j] = row.Roughness[j] * roughScale;
-            }
-            rhs[2 * i] = ConstrainedLeastSquares.Dot(row.Value, coefficients) * dataScale;
-        }
+        (double[,] matrix, double[] rhs) = SplineSystems.FairingData(coefficients, rows, settings.Strength);
         ScalarFitResult result = ConstrainedSplineFitter.SolveScalar(definition, matrix, rhs, equations, locked, settings.ConstraintTolerance);
         return locked.Count == coefficients.Length && result.Curve is not null
             ? result with { Diagnostics = result.Diagnostics with { Message = "All coefficients are frozen; the original coefficients are retained." } }
@@ -183,72 +170,29 @@ public static class SplineSmoothing
     private static List<FairingRow> Rows(SplineDefinition definition, SmoothingSettings settings, double a, double b, ArcLengthMap? arcLength)
     {
         double[] spans = definition.Breakpoints.Where(x => x > a && x < b).Prepend(a).Append(b).ToArray();
-        int roughnessOrder = settings.RoughnessOrder ?? (arcLength is null ? 2 : 3);
+        int order = settings.RoughnessOrder ?? (arcLength is null ? 2 : 3);
         double normalization = arcLength is null ? b - a : arcLength.StationAt(b) - arcLength.StationAt(a);
-        if (!(normalization > 0)) { throw new ArgumentException("Smoothing region has no resolved extent."); }
-        var rows = new List<FairingRow>();
-        for (int span = 1; span < spans.Length; span++)
+        return SplineSystems.FairingRows(spans, order, normalization, settings.QuadratureSubdivisions,
+            settings.ValueScale, settings.RoughnessWeight,
+            (parameter, derivative) => ConstrainedSplineFitter.Row(definition, parameter, derivative, EvaluationSide.Right),
+            arcLength is null ? null : SpeedDerivatives);
+
+        (double Speed, double First, double Second) SpeedDerivatives(double parameter)
         {
-            for (int subdivision = 0; subdivision < settings.QuadratureSubdivisions; subdivision++)
-            {
-                double low = spans[span - 1] + (spans[span] - spans[span - 1]) * subdivision / settings.QuadratureSubdivisions;
-                double high = subdivision + 1 == settings.QuadratureSubdivisions ? spans[span]
-                    : spans[span - 1] + (spans[span] - spans[span - 1]) * (subdivision + 1) / settings.QuadratureSubdivisions;
-                foreach ((double parameter, double weight) in AdaptiveGaussKronrod.WeightedNodes(low, high))
-                {
-                    double[] value = ConstrainedSplineFitter.Row(definition, parameter, 0, EvaluationSide.Right);
-                    double[] roughness = new double[value.Length];
-                    double a1 = normalization;
-                    double a2 = 0;
-                    double a3 = 0;
-                    double measure = 1 / normalization;
-                    if (arcLength is not null)
-                    {
-                        CurveJet3d jet = arcLength.Curve.Evaluate(parameter, EvaluationSide.Right);
-                        double speed = jet.FirstDerivative.Length;
-                        if (!(speed > 0)) { throw new InvalidOperationException("Arc-length fairing requires a regular original curve."); }
-                        Vector3d tangent = jet.FirstDerivative / speed;
-                        double speedRate = Vector3d.Dot(tangent, jet.SecondDerivative);
-                        double speedSecond = Vector3d.Dot((jet.SecondDerivative - tangent * speedRate) / speed, jet.SecondDerivative)
-                            + Vector3d.Dot(tangent, jet.ThirdDerivative);
-                        a1 = normalization / speed;
-                        a2 = -a1 * a1 * (speedRate / speed);
-                        a3 = a1 * a1 * a1 * (3 * (speedRate / speed) * (speedRate / speed) - speedSecond / speed);
-                        measure = speed / normalization;
-                    }
-                    double[] d1 = ConstrainedSplineFitter.Row(definition, parameter, 1, EvaluationSide.Right);
-                    double[] d2 = ConstrainedSplineFitter.Row(definition, parameter, 2, EvaluationSide.Right);
-                    double[] d3 = ConstrainedSplineFitter.Row(definition, parameter, 3, EvaluationSide.Right);
-                    for (int j = 0; j < value.Length; j++)
-                    {
-                        roughness[j] = roughnessOrder switch
-                        {
-                            1 => a1 * d1[j],
-                            2 => a1 * a1 * d2[j] + a2 * d1[j],
-                            _ => a1 * a1 * a1 * d3[j] + 3 * a1 * a2 * d2[j] + a3 * d1[j]
-                        };
-                    }
-                    double roughnessWeight = settings.RoughnessWeight?.Invoke(parameter) ?? 1;
-                    if (!double.IsFinite(roughnessWeight) || roughnessWeight < 0)
-                    { throw new ArgumentException("Custom roughness weights must be finite and nonnegative.", nameof(settings)); }
-                    rows.Add(new(parameter, value, roughness, weight * measure / settings.ValueScale / settings.ValueScale, roughnessWeight));
-                }
-            }
+            CurveJet3d jet = arcLength!.Curve.Evaluate(parameter, EvaluationSide.Right);
+            double speed = jet.FirstDerivative.Length;
+            if (!(speed > 0)) { throw new InvalidOperationException("Arc-length fairing requires a regular original curve."); }
+            Vector3d tangent = jet.FirstDerivative / speed;
+            double first = Vector3d.Dot(tangent, jet.SecondDerivative);
+            double second = Vector3d.Dot((jet.SecondDerivative - tangent * first) / speed, jet.SecondDerivative)
+                + Vector3d.Dot(tangent, jet.ThirdDerivative);
+            return (speed, first, second);
         }
-        return rows;
     }
 
     private static SmoothingMetrics Metrics(List<FairingRow> rows, double[] original, double[]? candidate, int frozen, double deviation)
     {
-        double before = 0;
-        double after = 0;
-        foreach (FairingRow row in rows)
-        {
-            double a = ConstrainedLeastSquares.Dot(row.Roughness, original);
-            double b = candidate is null ? 0 : ConstrainedLeastSquares.Dot(row.Roughness, candidate);
-            before += row.Weight * row.RoughnessWeight * a * a;
-            after += row.Weight * row.RoughnessWeight * b * b;
-        }
+        (double before, double after) = SplineSystems.Roughness(rows, original, candidate);
         return new(before, after, deviation, frozen, rows.Count);
     }
 
@@ -280,5 +224,4 @@ public static class SplineSmoothing
         catch (InvalidOperationException) { return null; }
     }
 
-    private sealed record FairingRow(double Parameter, double[] Value, double[] Roughness, double Weight, double RoughnessWeight);
 }
