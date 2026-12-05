@@ -11,6 +11,10 @@ documentation.
 the compiled SDK through its public APIs and own the editor, rendering,
 interaction, and project workflows.
 
+**[Download SDK v1.0.0-alpha.1](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.1)**
+Use the compiled .NET 10 SDK from the GitHub pre-release or
+[build the SDK from source](#build-the-release-sdk).
+
 Licensed under the [MIT License](LICENSE).
 
 ## Quick start
