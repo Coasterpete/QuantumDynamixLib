@@ -19,6 +19,7 @@ public sealed class SplineDefinition
     public double Minimum => knots[Degree];
     public double Maximum => knots[ControlPointCount];
     public bool IsPeriodic { get; }
+    internal bool SupportsReducedSpatialJet { get; }
 
     public SplineDefinition(int degree, IEnumerable<double> knots, IEnumerable<double>? weights = null, bool isPeriodic = false)
     {
@@ -50,6 +51,7 @@ public sealed class SplineDefinition
         Weights = Array.AsReadOnly(supplied);
         Breakpoints = Array.AsReadOnly(this.knots.Where(x => x > Minimum && x < Maximum).Distinct().ToArray());
         IsPeriodic = isPeriodic;
+        SupportsReducedSpatialJet = SupportsReducedJet();
     }
 
     public static SplineDefinition Clamped(int controlPointCount, int degree = 3, IEnumerable<double>? weights = null)
@@ -77,8 +79,13 @@ public sealed class SplineDefinition
     {
         Check.Argument(parameter, Minimum, Maximum, EvaluationSide.Automatic);
         if (parameter == Minimum || parameter == Maximum) { return IsPeriodic ? Degree - 1 : int.MaxValue; }
-        int multiplicity = knots.Count(t => t == parameter);
-        return multiplicity == 0 ? int.MaxValue : Degree - multiplicity;
+        int match = Array.BinarySearch(knots, parameter);
+        if (match < 0) { return int.MaxValue; }
+        int first = match;
+        int after = match + 1;
+        while (first > 0 && knots[first - 1] == parameter) { first--; }
+        while (after < knots.Length && knots[after] == parameter) { after++; }
+        return Degree - (after - first);
     }
 
     /// <summary>Local rational basis derivatives. Polynomial basis derivatives above degree are zero;
@@ -89,9 +96,27 @@ public sealed class SplineDefinition
         if (derivativeOrder < 0 || derivativeOrder > Degree + 3) { throw new ArgumentOutOfRangeException(nameof(derivativeOrder)); }
         long entries = (derivativeOrder + 1L) * (Degree + 1);
         double[] values = new double[entries];
-        int first = SplineBasis.Evaluate(knots, scaledWeights, Degree, parameter,
-            side == EvaluationSide.Left, derivativeOrder, values);
+        int first = EvaluateBasisInto(parameter, derivativeOrder, side, values);
         return new(first, Degree + 1, derivativeOrder, values);
+    }
+
+    // Internal fixed-order callers supply a buffer of (order + 1) * (Degree + 1) entries.
+    internal int EvaluateBasisInto(double parameter, int derivativeOrder, EvaluationSide side, Span<double> values) =>
+        SplineBasis.Evaluate(knots, scaledWeights, Degree, parameter,
+            side == EvaluationSide.Left, derivativeOrder, values);
+
+    private bool SupportsReducedJet()
+    {
+        // Keep the full jet for extreme definitions where an unused higher row can fail.
+        // With these limits each polynomial derivative step is bounded by 32 / 1e-20
+        // and the rational denominator stays above roundoff, near or above 1e-3.
+        if (Degree > 16 || scaledWeights.Any(weight => weight < 1e-3)) { return false; }
+        for (int i = 1; i < knots.Length; i++)
+        {
+            double gap = knots[i] - knots[i - 1];
+            if (gap > 0 && gap < 1e-20) { return false; }
+        }
+        return true;
     }
 
     public double WrapParameter(double parameter)

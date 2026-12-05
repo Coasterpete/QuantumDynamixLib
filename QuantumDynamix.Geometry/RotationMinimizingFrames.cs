@@ -44,7 +44,7 @@ public sealed class RotationMinimizingFrames
         this.maximumDepth = maximumDepth;
         if (curve.Definition.Breakpoints.Any(x => curve.Definition.ContinuityAt(x) < 1))
         { throw new ArgumentException("Frame transport requires at least C1 continuity at interior knots.", nameof(curve)); }
-        CurveJet3d start = curve.Evaluate(curve.Minimum, EvaluationSide.Right);
+        CurveJet3d start = curve.EvaluateTangentJet(curve.Minimum, EvaluationSide.Right);
         Vector3d tangent = start.FirstDerivative.Normalized();
         Vector3d seed = initialUp.Normalized();
         Vector3d projected = seed - tangent * Vector3d.Dot(seed, tangent);
@@ -89,16 +89,14 @@ public sealed class RotationMinimizingFrames
         { return EvaluateAdjacent(parameter, nodes[low]); }
         if (high < nodes.Length && System.Math.BitIncrement(parameter) == nodes[high].Parameter)
         { return EvaluateAdjacent(parameter, nodes[high]); }
-        var output = new List<FrameNode>();
         double error = 0;
-        Advance(nodes[low].Parameter, nodes[low].Frame, parameter, 0, output, ref error);
-        return output[^1].Frame;
+        return Advance(nodes[low].Parameter, nodes[low].Frame, parameter, 0, null, ref error);
     }
 
     private CurveFrame EvaluateAdjacent(double parameter, FrameNode node)
     {
         CurveFrame reference = node.Frame;
-        CurveJet3d jet = Curve.Evaluate(parameter, EvaluationSide.Right);
+        CurveJet3d jet = Curve.EvaluateTangentJet(parameter, EvaluationSide.Right);
         Vector3d tangent = jet.FirstDerivative.Normalized();
         Vector3d bisector = reference.Forward + tangent;
         if (bisector == Vector3d.Zero)
@@ -118,7 +116,7 @@ public sealed class RotationMinimizingFrames
         return new(jet.Position, tangent, Vector3d.Cross(up, tangent).Normalized(), up);
     }
 
-    private void Advance(double a, CurveFrame start, double b, int depth, List<FrameNode> output, ref double error)
+    private CurveFrame Advance(double a, CurveFrame start, double b, int depth, List<FrameNode>? output, ref double error)
     {
         double middle = a + (b - a) / 2;
         if (!(middle > a && middle < b))
@@ -127,8 +125,8 @@ public sealed class RotationMinimizingFrames
                 $"Frame transport cannot resolve a midpoint over spline parameters [{a:R}, {b:R}] at subdivision depth {depth}. The interval width is {b - a:R} in spline parameter units."),
                 depth, b - a) { ParameterInterval = (a, b) };
         }
-        CurveJet3d midpoint = Curve.Evaluate(middle, EvaluationSide.Right);
-        CurveJet3d endpoint = Curve.Evaluate(b, EvaluationSide.Left);
+        CurveJet3d midpoint = Curve.EvaluateTangentJet(middle, EvaluationSide.Right);
+        CurveJet3d endpoint = Curve.EvaluateTangentJet(b, EvaluationSide.Left);
         CurveFrame half = Transport(start, midpoint, a, middle, depth);
         CurveFrame fine = Transport(half, endpoint, middle, b, depth);
         double estimate;
@@ -138,10 +136,10 @@ public sealed class RotationMinimizingFrames
         double budget = angularTolerance * ((b - a) / (Curve.Maximum - Curve.Minimum));
         if (estimate <= budget)
         {
-            output.Add(new(middle, half));
-            output.Add(new(b, fine));
+            output?.Add(new(middle, half));
+            output?.Add(new(b, fine));
             error += estimate;
-            return;
+            return fine;
         }
         if (depth >= maximumDepth)
         {
@@ -157,8 +155,8 @@ public sealed class RotationMinimizingFrames
                 ResidualBudget = hasEstimate ? ("Frame angular error estimate", "rad", budget) : null
             };
         }
-        Advance(a, start, middle, depth + 1, output, ref error);
-        Advance(middle, output[^1].Frame, b, depth + 1, output, ref error);
+        CurveFrame midpointFrame = Advance(a, start, middle, depth + 1, output, ref error);
+        return Advance(middle, midpointFrame, b, depth + 1, output, ref error);
     }
 
     private static CurveFrame Transport(CurveFrame start, CurveJet3d endpoint, double a, double b, int depth)

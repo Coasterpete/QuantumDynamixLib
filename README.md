@@ -1,14 +1,15 @@
 # QuantumDynamixLib
 
-**QuantumDynamixLib** is a standalone C#/.NET engineering SDK for coaster
-mathematics, geometry, physics, and track authoring. The SDK's Release artifacts
-include the engineering DLL, its companion mathematics DLL, and XML API
-documentation. NuGet is an optional distribution format.
+**QuantumDynamixLib** is a standalone, MIT-licensed C#/.NET engineering SDK for
+roller coaster mathematics, computational geometry, track authoring, and
+physical simulation. It provides double-precision numerical tools for curves,
+track geometry, force-vector design, and vehicle dynamics. Release builds
+provide the engineering DLL, a companion mathematics DLL, and XML API
+documentation.
 
-**QUANTUM DYNAMIX** is planned as a separate desktop application that the
-project owner will develop in its own repository. The application will own the
-editor, rendering, interaction, and project workflows. It will reference a
-versioned SDK DLL and use the SDK's public API.
+**QUANTUM DYNAMIX** is a separate planned desktop application. It will consume
+the compiled SDK through its public APIs and own the editor, rendering,
+interaction, and project workflows.
 
 Licensed under the [MIT License](LICENSE).
 
@@ -29,12 +30,10 @@ documentation.
 dotnet build QuantumDynamixLib.csproj --configuration Release -p:GenerateDocumentationFile=true
 ```
 
-The default output is `bin/Release/net10.0`. Distribute
-`QuantumDynamixLib.dll` with `QuantumDynamix.Mathematics.dll`, its generated
-`QuantumDynamixLib.deps.json`, the matching `QuantumDynamixLib.xml` for
-IntelliSense, and the MIT license. The public SDK types retain their original
-namespace and assembly. The shared mathematics assembly has no engineering or
-platform dependencies. [Shared mathematics](docs/SplineTimelineFoundation.md#shared-mathematics-assembly) · [MIT License](LICENSE)
+The default output is `bin/Release/net10.0`. A DLL distribution includes
+`QuantumDynamixLib.dll`, `QuantumDynamix.Mathematics.dll`, both generated
+`.xml` and `.deps.json` files, the MIT license, and the SDK usage guide.
+Use both DLLs from the same build. [SDK distribution and local package evaluation](docs/SDKDistribution.md) · [Shared mathematics](docs/SplineTimelineFoundation.md#shared-mathematics-assembly)
 
 ### Reference the compiled DLL
 
@@ -64,23 +63,30 @@ release.
 ```
 
 `HintPath` is relative to the consumer's project file. `Private` copies the
-assemblies to the consumer's build output. For an already-compiled
-framework-dependent application, distribute both DLLs next to its executable
-and include the SDK's new dependency manifest in the host's dependency list.
-The following launch uses the existing application DLL and its original
-runtime configuration. [MSBuild assembly references](https://learn.microsoft.com/en-us/visualstudio/msbuild/common-msbuild-project-items#reference) · [Default probing](https://learn.microsoft.com/en-us/dotnet/core/dependency-loading/default-probing)
-
-```powershell
-dotnet exec --additional-deps ./QuantumDynamixLib.deps.json ./ExistingApplication.dll
-```
+assemblies to the consumer's output, and the .NET SDK generates the application's
+dependency manifest. The application builds and runs from the compiled SDK
+files. [MSBuild assembly references](https://learn.microsoft.com/en-us/visualstudio/msbuild/common-msbuild-project-items#reference)
 
 ### Use the public API
 
 Import the namespace for the feature you need, such as `QuantumDynamix.Math` for
 `Vector3d`. Use IntelliSense and the engineering guides to check public member
-signatures, units, coordinate frames, valid inputs, and numerical limits. To run
-a usage example, replace the demo's `Program.cs` with one of the complete
-programs and follow any shared setup instructions. [Usage examples](#usage-examples)
+signatures, units, coordinate frames, valid inputs, and numerical limits. This
+program creates a rational quadratic quarter circle of radius 10 m and
+evaluates its midpoint by arc length.
+
+```csharp
+using System;
+using QuantumDynamix.Geometry;
+using QuantumDynamix.Math;
+using QuantumDynamix.Splines.Curves;
+
+Vector3d[] controls = [new(10, 0, 0), new(10, 10, 0), new(0, 10, 0)];
+var curve = SplineCurve3d.Clamped(controls, 2, [1, Math.Sqrt(0.5), 1]);
+var arc = new ArcLengthMap(curve);
+double parameter = arc.Invert(arc.Length / 2).Parameter;
+Console.WriteLine($"Length {arc.Length:F6} m, midpoint {curve.Evaluate(parameter).Position}");
+```
 
 ```powershell
 dotnet run --project ../QuantumDynamixDemo/QuantumDynamixDemo.csproj
@@ -90,12 +96,8 @@ Record the SDK release and companion mathematics version used by each
 application build. When upgrading, test the deployed set of assemblies and
 dependency manifests together.
 
-For optional NuGet distribution, pack `QuantumDynamixLib.csproj` in Release
-with XML documentation enabled. Use a prerelease suffix such as
-`--version-suffix phaseb.1` while its mathematics dependency is a prerelease.
-A feed serving the SDK package must also serve the matching
-`QuantumDynamix.Mathematics` package. Consumers can reference the SDK version
-with `PackageReference`. [Mathematics package bootstrap](docs/SplineTimelineFoundation.md#local-package-bootstrap) · [.NET packing documentation](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-pack)
+The optional NuGet workflow uses the existing project packaging. A local feed
+must contain both the SDK package and its matching mathematics package. [SDK distribution and local package evaluation](docs/SDKDistribution.md)
 
 ### Develop and test the SDK
 
@@ -117,15 +119,15 @@ fresh demo and add the project reference below.
 dotnet add ../QuantumDynamixDemo/QuantumDynamixDemo.csproj reference ./QuantumDynamixLib.csproj
 ```
 
-## Current capabilities and source layout
+## Architecture and public capabilities
 
-[QuantumDynamixLib.sln](QuantumDynamixLib.sln) contains the single core class
-library [QuantumDynamixLib.csproj](QuantumDynamixLib.csproj) and the separate
-MSTest project [QuantumDynamix.Tests](QuantumDynamix.Tests/QuantumDynamix.Tests.csproj).
-The subsystem folders below organize source within the core assembly, which
-has no external package or application framework dependencies.
+[QuantumDynamixLib.sln](QuantumDynamixLib.sln) contains the public engineering
+assembly, the shared numerical kernels in `QuantumDynamix.Mathematics`, and
+the independent MSTest project. Subsystem folders organize the engineering
+assembly. Both production assemblies are managed .NET 10 libraries. Native
+GPU probes live in standalone benchmark tooling.
 
-| Source area | Implemented on `main` |
+| Source area | Public SDK |
 | --- | --- |
 | `QuantumDynamix.Math` | Double-precision vectors, 3×3 matrices, and Hamilton quaternions. Easing functions, time and distance timelines, feature-relative anchors, and multichannel regions with sided evaluation and join diagnostics. |
 | `QuantumDynamix.Splines`, `QuantumDynamix.Geometry` | Scalar and spatial B-splines and NURBS with analytic derivatives, constrained fitting, and nondestructive smoothing. Rigid poses, curve curvature, arc-length maps, and rotation-minimizing frames. |
@@ -136,10 +138,50 @@ has no external package or application framework dependencies.
 | `QuantumDynamix.Operations` | Block occupancy for one supplied train extent on an open or closed route, with an unknown state for missing or invalid localization. |
 | `QuantumDynamix.Telemetry` | Per-body center-of-mass position, speed, and instantaneous linear acceleration sampled at accepted constrained-step endpoints. |
 
-The project also reserves source areas for `QuantumDynamix.Units`,
-`QuantumDynamix.IO`, and `QuantumDynamix.Interop`. Full vehicle simulation,
-tangential wheel/rail friction, traction and braking mechanisms, structural
-support analysis, rendering, and UI are outside the current library scope.
+The numerical foundation uses FP64 geometry and state, analytic spline and
+NURBS derivatives, adaptive Gauss–Kronrod quadrature, and safeguarded
+station inversion. The engineering guides specify coordinate frames, sided
+limits at joins, units, numerical tolerances, and solver failure diagnostics.
+
+## M1 computational performance
+
+| Status | Capability |
+| --- | --- |
+| Public SDK | Faster existing longitudinal motion, arc-length evaluation, and full FVD reconstruction and fit. The existing independently sampled forward-verification path remains the engineering acceptance path. |
+| Internal | Caller-owned batch buffers, revisioned preview sessions, validated checkpoints, dependency invalidation, cancellation, capped work, and partial coverage. |
+| Experimental | Optional adaptive arc-length seeds and standalone DirectX 12 and Vulkan compute measurements. |
+| Planned | Advanced computational geometry and inverse FVD. |
+
+| Measured workload | M1 result |
+| --- | --- |
+| 600 m distance-authored CPU reconstruction, initial M1 series | 5.392 s to 1.037 s, about **5.2× faster**. Cumulative managed allocation fell **89.6%**, from 2.326 GB to 243 MB. |
+| 4,096 constant-speed trajectory queries, initial M1 series | 67.9 ms to 3.13 ms, about **21.7× faster**. |
+| Prepared 100 m preview | Low-curvature edits took **5.1–7.2 ms p95**. Edits with varied curvature and banking took **151–328 ms p95**, above the 50 ms target. |
+| Adaptive arc-length seeds | **21% lower median inversion time** on the weighted quintic test. Acceptance still uses the reference quadrature residual and error estimate. |
+| RTX 4070, 262,144 NURBS position samples | **44–45×** CPU-to-GPU speedup in FP32 and about **28×** in FP64. **1,024 samples** was the first tested end-to-end crossover at both median and p95 for both DirectX 12 and Vulkan. |
+
+CPU results use .NET 10 Release on a Core i7-14700KF. GPU results compare a
+position-only NURBS batch with one optimized FP64 CPU worker, including GPU
+packing, transfer, synchronization, readback, and verification. Cumulative
+managed allocation measures bytes allocated over the benchmark, while peak
+RAM measures the maximum process working set. In the initial 600 m series
+the working set rose from 88 to 171 MiB despite the allocation reduction.
+[CPU methods and measurements](docs/M1CpuStationEvaluation.md) · [Preview and arc-seed measurements](docs/M1IncrementalReconstruction.md) · [GPU experiment](docs/M1GpuComputeBenchmark.md)
+
+The publication builds passed **583 tests** in both Debug and Release. Earlier
+M1 development runs passed **596 tests** in both configurations with 13
+additional pending vehicle tests present.
+[Publication verification](docs/M1PublicationVerification.md)
+
+### Limits and development direction
+
+Internal preview latency depends on the affected upstream region and curvature.
+Nonzero distance-authored acceleration still uses nested quadrature. The GPU
+probes cover curve positions, with production geometry and engineering
+verification on the CPU. Full vehicle simulation, tangential wheel/rail
+friction, traction and braking, and structural support analysis remain outside
+the current capabilities. Future work starts with advanced computational
+geometry and inverse FVD. The planned desktop application owns rendering and UI.
 
 ## M3.x development status
 

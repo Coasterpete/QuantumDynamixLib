@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using QuantumDynamix.Geometry;
 using QuantumDynamix.Math;
 using QuantumDynamix.Math.Functions;
@@ -50,24 +49,23 @@ public sealed class ReconstructedHeartline
     private readonly HeartlineReconstructionSettings settings;
     private readonly Vector3d origin;
     private readonly double integrationPositionError;
-    private readonly HeartlineIntegratedPiece[] pieces;
-    private readonly double[] pieceEnds;
+    private readonly HeartlinePieceBuffer pieces;
 
     internal ReconstructedHeartline(HeartlineReconstructionInputs inputs, HeartlineReconstructionSettings settings,
-        Vector3d origin, double integrationPositionError, HeartlineIntegratedPiece[] pieces,
-        HeartlineReconstructionDiagnostics diagnostics)
+        Vector3d origin, double integrationPositionError, HeartlinePieceBuffer pieces,
+        HeartlineReconstructionDiagnostics diagnostics, double? coverageEnd = null)
     {
         this.inputs = inputs;
         this.settings = settings;
         this.origin = origin;
         this.integrationPositionError = integrationPositionError;
         this.pieces = pieces;
-        pieceEnds = pieces.Select(piece => piece.Rotation.End).ToArray();
         BoundaryStationsMetres = Array.AsReadOnly(inputs.Boundaries);
         Diagnostics = diagnostics;
+        LengthMetres = coverageEnd ?? inputs.Motion.Length;
     }
 
-    public double LengthMetres => inputs.Motion.Length;
+    public double LengthMetres { get; }
     /// <summary>Original M2 station at local station zero, in metres.</summary>
     public double AuthoredStartStationMetres => inputs.Motion.OriginStation;
     public ProfileDomain TransverseDomain => inputs.TransverseDomain;
@@ -76,6 +74,8 @@ public sealed class ReconstructedHeartline
     public HeartlineReconstructionDiagnostics Diagnostics { get; }
 
     internal IReadOnlyList<double> CurvatureSteps => inputs.CurvatureSteps;
+    internal ReadOnlySpan<HeartlineIntegratedPiece> Pieces => pieces.Pieces.Span;
+    internal HeartlinePieceBuffer Prefix(int count) => new(pieces.Pieces[..count], pieces.Ends[..count]);
     internal ScalarJet BankAt(double station, EvaluationSide side) =>
         inputs.BankAt(station, side, new ReconstructionWork(settings.MaximumWork));
 
@@ -89,10 +89,11 @@ public sealed class ReconstructedHeartline
         EvaluationSide limit = s == LengthMetres ? EvaluationSide.Left
             : s == 0 || side == EvaluationSide.Automatic ? EvaluationSide.Right : side;
         var work = new ReconstructionWork(settings.MaximumWork);
-        int exact = Array.BinarySearch(pieceEnds, s);
-        bool interiorJoin = exact >= 0 && exact < pieceEnds.Length - 1;
+        ReadOnlySpan<HeartlineIntegratedPiece> accepted = Pieces;
+        int exact = pieces.Ends.Span.BinarySearch(s);
+        bool interiorJoin = exact >= 0 && exact < accepted.Length - 1;
         int index = exact < 0 ? ~exact : interiorJoin && limit == EvaluationSide.Right ? exact + 1 : exact;
-        HeartlineIntegratedPiece piece = pieces[index];
+        HeartlineIntegratedPiece piece = accepted[index];
         ReconstructionTarget target = inputs.Target(s, limit, work);
         try
         {
@@ -117,8 +118,8 @@ public sealed class ReconstructedHeartline
             Vector3d? curvature = frame.Left * rate.Z - frame.Up * rate.Y;
             if (side == EvaluationSide.Automatic && interiorJoin)
             {
-                Vector3d incoming = pieces[exact].Rotation.EndRate;
-                Vector3d outgoing = pieces[exact + 1].Rotation.StartRate;
+                Vector3d incoming = accepted[exact].Rotation.EndRate;
+                Vector3d outgoing = accepted[exact + 1].Rotation.StartRate;
                 if (incoming.Y != outgoing.Y || incoming.Z != outgoing.Z) { curvature = null; }
             }
             return new(s, target, frame, curvature);
@@ -130,3 +131,5 @@ public sealed class ReconstructedHeartline
         }
     }
 }
+
+internal readonly record struct HeartlinePieceBuffer(ReadOnlyMemory<HeartlineIntegratedPiece> Pieces, ReadOnlyMemory<double> Ends);

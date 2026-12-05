@@ -10,25 +10,49 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
     HeartlineReconstructionSettings settings, ReconstructionWork work)
 {
     private readonly List<HeartlineIntegratedPiece> pieces = new();
+    private HeartlinePieceBuffer retained;
     private double positionError;
     private double angularError;
     private double curvatureResidual;
     private double rollResidual;
+    private double maximumOutputRounding;
+    private double station;
 
     internal ReconstructedHeartline Integrate(RigidPose3d initial)
+    {
+        Advance(initial, inputs.Motion.Length);
+        return Snapshot(initial.Position, false);
+    }
+
+    internal double AcceptedStation => station;
+    private int PieceCount => retained.Pieces.Length + pieces.Count;
+
+    internal void Advance(RigidPose3d initial, double through, CheckpointState? checkpoint = null,
+        HeartlinePieceBuffer prefix = default, Action<CheckpointState>? save = null)
     {
         double length = inputs.Motion.Length;
         double angularBudget = System.Math.Min(settings.FrameAngleToleranceRadians, settings.PositionToleranceMetres / length / 4);
         Quaterniond rotation = initial.Orientation;
         Vector3d offset = default;
-        double maximumOutputRounding = 0;
         double rotationRoundoff = 16 * (System.Math.BitIncrement(1.0) - 1);
-        double station = 0;
         double step = settings.MaximumStepMetres;
         HeartlineMotionMap.MotionQuery? retryStartMotion = null;
 
-        foreach (double boundary in inputs.Boundaries.AsSpan(1))
+        int nextBoundary = 1;
+        if (checkpoint is CheckpointState prior)
         {
+            (station, rotation, offset, step) = (prior.Station, prior.Rotation, prior.Offset, prior.NextStep);
+            (positionError, angularError) = (prior.PositionError, prior.AngularError);
+            (curvatureResidual, rollResidual, maximumOutputRounding) = (prior.CurvatureResidual, prior.RollResidual, prior.OutputRounding);
+            work.StationError = System.Math.Max(work.StationError, prior.StationError);
+            work.TimeError = System.Math.Max(work.TimeError, prior.TimeError);
+            nextBoundary = Array.BinarySearch(inputs.Boundaries, station) + 1;
+            retained = prefix;
+        }
+
+        foreach (double boundary in inputs.Boundaries.AsSpan(nextBoundary))
+        {
+            if (station >= through) { break; }
             while (station < boundary)
             {
                 work.Charge(station);
@@ -116,6 +140,13 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
                                     station = end;
                                     retryStartMotion = null;
                                     step = System.Math.Min(settings.MaximumStepMetres, System.Math.Max(step, 2 * width));
+                                    if (station == boundary && save is not null)
+                                    {
+                                        save(new(station, rotation, offset, step, positionError, angularError,
+                                            curvatureResidual, rollResidual, maximumOutputRounding,
+                                            work.StationError, work.TimeError, PieceCount));
+                                    }
+                                    if (station >= through) { return; }
                                     continue;
                                 }
                             }
@@ -142,7 +173,12 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
             }
         }
 
-        return new(inputs, settings, initial.Position, positionError, pieces.ToArray(), new HeartlineReconstructionDiagnostics
+        double OutputRounding(Vector3d value) => (((initial.Position + value) - initial.Position) - value).Length;
+    }
+
+    internal ReconstructedHeartline Snapshot(Vector3d origin, bool preview)
+    {
+        return new(inputs, settings, origin, positionError, PublishPieces(), new HeartlineReconstructionDiagnostics
         {
             ProvenForwardSpeedLowerBoundMetresPerSecond = inputs.Motion.LowerSpeed,
             EstimatedPositionErrorMetres = positionError + maximumOutputRounding,
@@ -154,9 +190,20 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
             WorkUsed = work.Used,
             AccelerationJoins = inputs.AccelerationJoins,
             BankJoins = inputs.BankJoins
-        });
+        }, preview ? station : null);
+    }
 
-        double OutputRounding(Vector3d value) => (((initial.Position + value) - initial.Position) - value).Length;
+    private HeartlinePieceBuffer PublishPieces()
+    {
+        if (pieces.Count == 0) { return retained; }
+        var published = new HeartlineIntegratedPiece[PieceCount];
+        var ends = new double[published.Length];
+        retained.Pieces.Span.CopyTo(published);
+        retained.Ends.Span.CopyTo(ends);
+        int prefix = retained.Pieces.Length;
+        pieces.CopyTo(published, prefix);
+        for (int i = prefix; i < published.Length; i++) { ends[i] = published[i].Rotation.End; }
+        return new(published, ends);
     }
 
     private Vector3d Omega(double station, EvaluationSide side = EvaluationSide.Right) => inputs.Target(station, side, work).AngularVelocity;
@@ -195,6 +242,10 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
         return (q + (k1 + k2 * 2 + k3 * 2 + k4) * (h / 6)).Normalized();
     }
 }
+
+internal readonly record struct CheckpointState(double Station, Quaterniond Rotation, Vector3d Offset, double NextStep,
+    double PositionError, double AngularError, double CurvatureResidual, double RollResidual, double OutputRounding,
+    double StationError, double TimeError, int PieceCount);
 
 internal readonly record struct HeartlineIntegratedPiece(HeartlineRotationPiece Rotation,
     Vector3d StartOffset, Vector3d EndOffset, double QuadratureTolerance);

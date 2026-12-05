@@ -35,11 +35,14 @@ public sealed partial class LongitudinalTrajectory
     internal int TimeSubdivisionDepth => time!.Settings.MaximumDepth;
 
     /// <summary>Returns motion at the requested authoring second or heartline metre, according to the profile domain.</summary>
-    public LongitudinalMotionSample Sample(double coordinate, EvaluationSide side = EvaluationSide.Automatic)
+    public LongitudinalMotionSample Sample(double coordinate, EvaluationSide side = EvaluationSide.Automatic) =>
+        Sample(coordinate, side, null);
+
+    internal LongitudinalMotionSample Sample(double coordinate, EvaluationSide side, PreviewWorkBudget? preview)
     {
         Check.Argument(coordinate, Profile.Start, Profile.End, side);
-        TrajectoryWork work = QueryWork();
-        ScalarJet acceleration = Acceleration(coordinate, side, work);
+        TrajectoryWork work = QueryWork(preview);
+        ScalarJet acceleration = work.EvaluateProfile(Profile, coordinate, side);
         int index = Array.BinarySearch(coordinates, coordinate);
         if (time is not null)
         {
@@ -59,7 +62,7 @@ public sealed partial class LongitudinalTrajectory
     {
         Check.Argument(coordinate, Profile.Start, Profile.End, side);
         TrajectoryWork work = QueryWork();
-        ScalarJet acceleration = Acceleration(coordinate, side, work);
+        ScalarJet acceleration = work.EvaluateProfile(Profile, coordinate, side);
         if (distance is null) { return acceleration; }
 
         int index = Array.BinarySearch(coordinates, coordinate);
@@ -79,12 +82,9 @@ public sealed partial class LongitudinalTrajectory
         }
     }
 
-    private ScalarJet Acceleration(double coordinate, EvaluationSide side, TrajectoryWork work) =>
-        work.Evaluate(coordinate, Profile.RegionIndexAt(coordinate, side), () => Profile.Evaluate(coordinate, side));
-
-    private TrajectoryWork QueryWork() => time is not null
-        ? new(Profile.Domain, time.Settings.MaximumDepth, time.Settings.MaximumWork)
-        : new(Profile.Domain, distance!.Settings.MaximumDepth, distance.Settings.MaximumWork);
+    private TrajectoryWork QueryWork(PreviewWorkBudget? preview = null) => time is not null
+        ? new(Profile.Domain, time.Settings.MaximumDepth, time.Settings.MaximumWork, preview)
+        : new(Profile.Domain, distance!.Settings.MaximumDepth, distance.Settings.MaximumWork, preview);
 
     internal static LongitudinalTrajectory BuildTime(LongitudinalAccelerationProfile profile, TrajectoryPanel[] panels,
         TimeMotionInitialConditions initial, TimeTrajectorySettings settings)
@@ -158,8 +158,7 @@ public sealed partial class LongitudinalTrajectory
             }
             return next;
 
-            double AccelerationAt(double coordinate) => work.EvaluateCharged(coordinate, panel.RegionIndex,
-                () => panel.Evaluate(coordinate)).Value;
+            double AccelerationAt(double coordinate) => work.EvaluateCharged(coordinate, in panel).Value;
         }
     }
 

@@ -1,0 +1,48 @@
+public static class M1Probe
+{
+    private static readonly long[] Counters = new long[13];
+    public static void Reset() => System.Array.Clear(Counters);
+    public static long[] Read() => (long[])Counters.Clone();
+
+    internal static void Count(int index, int count = 1)
+    {
+#if M1_COUNT
+        Counters[index] += count;
+#endif
+    }
+
+    internal static Timing MeasureVerification() => new();
+    internal readonly struct Timing : System.IDisposable
+    {
+        private readonly long start;
+        private readonly long bytes;
+        private readonly int gen0, gen1, gen2;
+        private readonly long quad, basis, squared, elapsed;
+
+        public Timing()
+        {
+            start = System.Diagnostics.Stopwatch.GetTimestamp();
+            bytes = System.GC.GetAllocatedBytesForCurrentThread();
+            gen0 = System.GC.CollectionCount(0);
+            gen1 = System.GC.CollectionCount(1);
+            gen2 = System.GC.CollectionCount(2);
+            quad = Counters[0];
+            basis = Counters[1];
+            squared = Counters[2];
+            elapsed = Counters[3];
+        }
+
+        public void Dispose()
+        {
+            Counters[4] += System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            Counters[5] += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
+            Counters[6] += System.GC.CollectionCount(0) - gen0;
+            Counters[7] += System.GC.CollectionCount(1) - gen1;
+            Counters[8] += System.GC.CollectionCount(2) - gen2;
+            Counters[9] += Counters[0] - quad;
+            Counters[10] += Counters[1] - basis;
+            Counters[11] += Counters[2] - squared;
+            Counters[12] += Counters[3] - elapsed;
+        }
+    }
+}

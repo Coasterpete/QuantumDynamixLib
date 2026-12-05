@@ -43,7 +43,10 @@ public static class AdaptiveGaussKronrod
         GaussKronrod.WeightedNodes(a, b);
 
     public static QuadratureResult Integrate(Func<double, double> function, double minimum, double maximum,
-        QuadratureSettings? settings = null)
+        QuadratureSettings? settings = null) => Integrate(function, minimum, maximum, settings, null);
+
+    internal static QuadratureResult Integrate(Func<double, double> function, double minimum, double maximum,
+        QuadratureSettings? settings, List<QuadratureLeaf>? adaptiveLeaves)
     {
         ArgumentNullException.ThrowIfNull(function);
         Check.Finite(minimum, nameof(minimum));
@@ -59,7 +62,8 @@ public static class AdaptiveGaussKronrod
         try
         {
             Integral result = GaussKronrod.Integrate(function, minimum, maximum,
-                new(settings.AbsoluteTolerance, settings.RelativeTolerance, settings.MaximumDepth, settings.MaximumEvaluations));
+                new(settings.AbsoluteTolerance, settings.RelativeTolerance, settings.MaximumDepth, settings.MaximumEvaluations),
+                adaptiveLeaves);
             return new(result.Value, result.EstimatedAbsoluteError, result.Evaluations, result.Subintervals);
         }
         catch (KernelConvergenceException ex)

@@ -94,6 +94,10 @@ public sealed partial class LongitudinalTrajectory
         private DistancePrefix Advance(ForwardPanel forward, double end, DistancePrefix prefix, TrajectoryWork work)
         {
             TrajectoryPanel panel = forward.Panel;
+            // Reject boundaries keep rounded quadrature nodes on the segment's inward limits.
+            // A caller-supplied zero enclosure still requires evaluating and checking the callback.
+            bool zeroAcceleration = panel.Binding.UsesRejectBoundary
+                && panel.Segment is FunctionSegment { Scale: 0, Offset: 0 };
             double span = end - panel.Start;
             double fraction = span / length;
             double squaredSpeedTolerance = squaredSpeedBudget / 2 * fraction;
@@ -142,13 +146,18 @@ public sealed partial class LongitudinalTrajectory
                 double estimate = prefix.SquaredSpeedError;
                 if (coordinate != panel.Start)
                 {
-                    QuadratureResult change = work.Integrate(panel, coordinate, squaredSpeedTolerance, station =>
+                    QuadratureResult change = default;
+                    if (zeroAcceleration) { work.ChargeZeroIntegral(panel, coordinate, squaredSpeedTolerance); }
+                    else
                     {
-                        double acceleration = work.EvaluateCharged(station, in panel).Value;
-                        if (forward.ProvidedRange is AccelerationRange range)
-                        { ForwardSpeedValidation.CheckObserved(work, panel, range, station, acceleration); }
-                        return 2 * acceleration;
-                    });
+                        change = work.Integrate(panel, coordinate, squaredSpeedTolerance, station =>
+                        {
+                            double acceleration = work.EvaluateCharged(station, in panel).Value;
+                            if (forward.ProvidedRange is AccelerationRange range)
+                            { ForwardSpeedValidation.CheckObserved(work, panel, range, station, acceleration); }
+                            return 2 * acceleration;
+                        });
+                    }
                     value = value.Add(change.Value);
                     estimate += change.EstimatedAbsoluteError + Roundoff(change.Value);
                 }

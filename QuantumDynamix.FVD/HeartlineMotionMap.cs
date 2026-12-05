@@ -51,15 +51,15 @@ internal sealed class HeartlineMotionMap
 
         if (Domain == ProfileDomain.Time)
         {
-            var proofWork = new TrajectoryWork(ProfileDomain.Time, trajectory.TimeSubdivisionDepth, work.Remaining);
+            var proofWork = new TrajectoryWork(ProfileDomain.Time, trajectory.TimeSubdivisionDepth, work.Remaining, work.Preview);
             AccelerationRangeProvider? ranges = request.TimeAccelerationBounds is { } callback ? callback.Invoke : null;
             try { timeProof = trajectory.ProveForwardTime(settings.MinimumForwardSpeedMetresPerSecond, ranges, proofWork); }
             catch (TrajectoryException ex)
             {
-                work.Charge(count: proofWork.Used);
+                work.Charge(count: proofWork.Used, chargePreview: false);
                 throw Translate(ex, work);
             }
-            work.Charge(count: proofWork.Used);
+            work.Charge(count: proofWork.Used, chargePreview: false);
             LowerSpeed = timeProof.Min(panel => panel.SpeedLower);
             accelerationMagnitude = timeProof.Max(panel => System.Math.Max(System.Math.Abs(panel.Range.LowerMetresPerSecondSquared),
                 System.Math.Abs(panel.Range.UpperMetresPerSecondSquared)));
@@ -248,7 +248,7 @@ internal sealed class HeartlineMotionMap
             // A retry still costs one M3 sample and runs the same enclosure and mapping checks.
             LongitudinalMotionSample sample = previous is MotionQuery query && query.Side == side
                 && BitConverter.DoubleToInt64Bits(query.Coordinate) == BitConverter.DoubleToInt64Bits(coordinate)
-                ? query.Motion : trajectory.Sample(coordinate, side);
+                ? query.Motion : trajectory.Sample(coordinate, side, work.Preview);
             if (timeProof is not null)
             {
                 int index = Array.BinarySearch(timeProofEnds!, coordinate);

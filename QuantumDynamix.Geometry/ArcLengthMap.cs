@@ -18,29 +18,37 @@ public sealed class ArcLengthMap
     private readonly double[] parameters;
     private readonly double[] stations;
     private readonly double[] errors;
+    private readonly Func<double, double> speed;
+    private readonly SeedPanel?[]? seeds;
     public SplineCurve3d Curve { get; }
     public QuadratureSettings Settings { get; }
     public double Length => stations[^1];
     public QuadratureResult Integration { get; }
     public IReadOnlyList<ArcLengthNode> Nodes { get; }
 
-    public ArcLengthMap(SplineCurve3d curve, QuadratureSettings? settings = null)
+    public ArcLengthMap(SplineCurve3d curve, QuadratureSettings? settings = null) : this(curve, settings, false) { }
+
+    internal ArcLengthMap(SplineCurve3d curve, QuadratureSettings? settings, bool prepareSeeds)
     {
         ArgumentNullException.ThrowIfNull(curve);
         Curve = curve;
+        speed = x => Curve.EvaluateTangentJet(x, EvaluationSide.Right).FirstDerivative.Length;
         Settings = settings ?? new();
         if (curve.Definition.Breakpoints.Any(x => curve.Definition.ContinuityAt(x) < 0))
         { throw new ArgumentException("Arc length requires a continuous curve definition.", nameof(curve)); }
         parameters = curve.Definition.Breakpoints.Prepend(curve.Minimum).Append(curve.Maximum).ToArray();
         stations = new double[parameters.Length];
         errors = new double[parameters.Length];
+        List<QuadratureLeaf>? leaves = prepareSeeds ? new() : null;
+        seeds = prepareSeeds ? new SeedPanel?[parameters.Length - 1] : null;
         int evaluations = 0;
         int subintervals = 0;
         for (int i = 1; i < parameters.Length; i++)
         {
             double a = parameters[i - 1];
             double b = parameters[i];
-            QuadratureResult result = IntegrateSpan(a, b);
+            leaves?.Clear();
+            QuadratureResult result = IntegrateSpan(a, b, leaves);
             stations[i] = stations[i - 1] + result.Value;
             errors[i] = errors[i - 1] + result.EstimatedAbsoluteError;
             if (!double.IsFinite(stations[i]) || !(stations[i] > stations[i - 1]))
@@ -48,6 +56,10 @@ public sealed class ArcLengthMap
                 throw new ArgumentException(FormattableString.Invariant(
                     $"Arc-length integration cannot advance the cumulative station over spline parameters [{a:R}, {b:R}]. The integrated span length is {result.Value:R} m after {result.Subintervals} quadrature subintervals."),
                     nameof(curve));
+            }
+            if (leaves is { Count: > 1 })
+            {
+                seeds![i - 1] = SeedPanel.Create(leaves, stations[i - 1], stations[i]);
             }
             evaluations = checked(evaluations + result.Evaluations);
             subintervals = checked(subintervals + result.Subintervals);
@@ -72,18 +84,81 @@ public sealed class ArcLengthMap
     {
         Check.Argument(station, 0, Length, EvaluationSide.Automatic);
         if (maximumIterations < 1) { throw new ArgumentOutOfRangeException(nameof(maximumIterations)); }
-        double tolerance = Settings.AbsoluteTolerance + Settings.RelativeTolerance * Length;
         int exact = Array.BinarySearch(stations, station);
+        return Invert(station, maximumIterations, exact);
+    }
+
+    internal ArcLengthInversion InvertSeeded(double station, out bool usedSeed, int maximumIterations = 64)
+    {
+        Check.Argument(station, 0, Length, EvaluationSide.Automatic);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximumIterations, 1);
+        int exact = Array.BinarySearch(stations, station);
+        if (exact < 0 && seeds?[~exact - 1] is SeedPanel seed)
+        {
+            double start = seed.Estimate(station);
+            int lower = ~exact - 1;
+            if (start > parameters[lower] && start < parameters[lower + 1])
+            {
+                try
+                {
+                    ArcLengthInversion result = Invert(station, maximumIterations, exact, start);
+                    usedSeed = true;
+                    return result;
+                }
+                catch (Exception ex) when (ex is NumericalConvergenceException or ArithmeticException or ArgumentOutOfRangeException)
+                {
+                    // The original bracket and iteration budget are restored on an unsuccessful speculative solve.
+                }
+            }
+        }
+        usedSeed = false;
+        return Invert(station, maximumIterations, exact);
+    }
+
+    // Produces reusable parameters and error estimates for subsequent geometry evaluation.
+    // The cursor handles nearby stations, and the binary search handles jumps or reversals.
+    internal void InvertBatch(ReadOnlySpan<double> input, Span<ArcLengthInversion> destination)
+    {
+        if (destination.Length < input.Length) { throw new ArgumentException("The inversion buffer is too short.", nameof(destination)); }
+        int lower = 0;
+        for (int i = 0; i < input.Length; i++)
+        {
+            double station = input[i];
+            Check.Argument(station, 0, Length, EvaluationSide.Automatic);
+            int exact = FindStation(station, lower);
+            lower = exact >= 0 ? exact : ~exact - 1;
+            destination[i] = Invert(station, 64, exact);
+        }
+    }
+
+    private int FindStation(double station, int lower)
+    {
+        if (station >= stations[lower])
+        {
+            // Limit the cursor walk so sparse ordered queries retain logarithmic search.
+            int last = System.Math.Min(stations.Length - 1, lower + 4);
+            for (int i = lower; i <= last; i++)
+            {
+                if (station == stations[i]) { return i; }
+                if (station < stations[i]) { return ~i; }
+            }
+        }
+        return Array.BinarySearch(stations, station);
+    }
+
+    private ArcLengthInversion Invert(double station, int maximumIterations, int exact, double? initial = null)
+    {
         if (exact >= 0) { return new(parameters[exact], 0, errors[exact], 0); }
+        double tolerance = Settings.AbsoluteTolerance + Settings.RelativeTolerance * Length;
         int index = ~exact - 1;
         double low = parameters[index];
         double high = parameters[index + 1];
-        double parameter = low + (high - low) * ((station - stations[index]) / (stations[index + 1] - stations[index]));
+        double parameter = initial ?? low + (high - low) * ((station - stations[index]) / (stations[index + 1] - stations[index]));
         Inversion inversion = BracketedInversion.Solve(low, high, parameter, tolerance, maximumIterations, x =>
         {
             QuadratureResult partial = IntegrateSpan(parameters[index], x);
             return (stations[index] + partial.Value - station, errors[index] + partial.EstimatedAbsoluteError);
-        }, x => Curve.Evaluate(x, EvaluationSide.Right).FirstDerivative.Length);
+        }, speed);
         if (inversion.Converged)
         {
             return new(inversion.Parameter, inversion.Residual, inversion.EstimatedError, inversion.Iterations);
@@ -99,13 +174,13 @@ public sealed class ArcLengthMap
         };
     }
 
-    private QuadratureResult IntegrateSpan(double a, double b)
+    private QuadratureResult IntegrateSpan(double a, double b, List<QuadratureLeaf>? adaptiveLeaves = null)
     {
         if (a == b) { return new(0, 0, 0, 0); }
         double fraction = (b - a) / (Curve.Maximum - Curve.Minimum);
         var local = new QuadratureSettings(System.Math.Max(double.Epsilon, Settings.AbsoluteTolerance * fraction / 4),
             Settings.RelativeTolerance / 4, Settings.MaximumDepth, Settings.MaximumEvaluations);
-        try { return AdaptiveGaussKronrod.Integrate(x => Curve.Evaluate(x, EvaluationSide.Right).FirstDerivative.Length, a, b, local); }
+        try { return AdaptiveGaussKronrod.Integrate(speed, a, b, local, adaptiveLeaves); }
         catch (NumericalConvergenceException ex)
         {
             double? tolerance = ex.ResidualBudget?.Limit;
@@ -122,6 +197,37 @@ public sealed class ArcLengthMap
         {
             throw new ArithmeticException(FormattableString.Invariant(
                 $"Arc-length integration failed over spline parameters [{a:R}, {b:R}]. {ex.Message}"), ex);
+        }
+    }
+
+    private sealed class SeedPanel(double[] parameters, double[] stations)
+    {
+        internal static SeedPanel? Create(List<QuadratureLeaf> leaves, double first, double last)
+        {
+            var parameters = new double[leaves.Count + 1];
+            var stations = new double[parameters.Length];
+            parameters[0] = leaves[0].Start;
+            stations[0] = first;
+            for (int i = 0; i < leaves.Count; i++)
+            {
+                QuadratureLeaf leaf = leaves[i];
+                double next = i + 1 == leaves.Count ? last : stations[i] + leaf.Value;
+                if (leaf.Start != parameters[i] || !(leaf.End > leaf.Start) || !(next > stations[i])
+                    || !double.IsFinite(next))
+                { return null; }
+                parameters[i + 1] = leaf.End;
+                stations[i + 1] = next;
+            }
+            return new(parameters, stations);
+        }
+
+        internal double Estimate(double station)
+        {
+            int exact = Array.BinarySearch(stations, station);
+            if (exact >= 0) { return parameters[exact]; }
+            int upper = ~exact;
+            double fraction = (station - stations[upper - 1]) / (stations[upper] - stations[upper - 1]);
+            return parameters[upper - 1] + (parameters[upper] - parameters[upper - 1]) * fraction;
         }
     }
 }

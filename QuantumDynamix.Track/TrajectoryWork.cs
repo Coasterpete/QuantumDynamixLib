@@ -5,7 +5,7 @@ using QuantumDynamix.Math.Timelines;
 
 namespace QuantumDynamix.Track;
 
-internal sealed class TrajectoryWork(ProfileDomain domain, int maximumDepth, int maximumWork)
+internal sealed class TrajectoryWork(ProfileDomain domain, int maximumDepth, int maximumWork, PreviewWorkBudget? preview = null)
 {
     internal int MaximumDepth => maximumDepth;
     internal int Used { get; private set; }
@@ -19,6 +19,7 @@ internal sealed class TrajectoryWork(ProfileDomain domain, int maximumDepth, int
                 : TrajectoryFailureCode.NumericalBudgetExceeded;
             throw Failure(code, start, end, regionIndex, "The trajectory work limit was exhausted.");
         }
+        preview?.Charge();
         Used++;
     }
 
@@ -46,6 +47,17 @@ internal sealed class TrajectoryWork(ProfileDomain domain, int maximumDepth, int
         }
     }
 
+    internal ScalarJet EvaluateProfile(LongitudinalAccelerationProfile profile, double coordinate, EvaluationSide side)
+    {
+        int regionIndex = profile.RegionIndexAt(coordinate, side);
+        Charge(coordinate, coordinate, regionIndex);
+        try { return profile.Evaluate(coordinate, side); }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            throw EvaluationFailure(coordinate, regionIndex, exception);
+        }
+    }
+
     private TrajectoryException EvaluationFailure(double coordinate, int regionIndex, Exception exception) =>
         Failure(TrajectoryFailureCode.EvaluationFailed, coordinate, coordinate, regionIndex,
             "The authored acceleration failed to evaluate.", inner: exception);
@@ -53,11 +65,7 @@ internal sealed class TrajectoryWork(ProfileDomain domain, int maximumDepth, int
     internal QuadratureResult Integrate(TrajectoryPanel panel, double end, double absoluteTolerance,
         Func<double, double> integrand)
     {
-        if (Remaining < 15 || !(absoluteTolerance > 0) || !double.IsFinite(absoluteTolerance))
-        {
-            throw Failure(TrajectoryFailureCode.NumericalBudgetExceeded, panel.Start, end, panel.RegionIndex,
-                "The remaining work or allocated absolute tolerance cannot support quadrature on this interval.");
-        }
+        RequireQuadratureBudget(panel, end, absoluteTolerance);
 
         try
         {
@@ -76,6 +84,25 @@ internal sealed class TrajectoryWork(ProfileDomain domain, int maximumDepth, int
         {
             throw Failure(TrajectoryFailureCode.NumericalRangeExceeded, panel.Start, end, panel.RegionIndex,
                 "Quadrature arithmetic exceeded finite double range.", inner: exception);
+        }
+    }
+
+    internal void ChargeZeroIntegral(TrajectoryPanel panel, double end, double absoluteTolerance)
+    {
+        // For an identically zero integrand the first 7/15 panel returns exactly zero with zero error.
+        // Keep its work charge and failure site so existing trajectory budgets behave the same.
+        RequireQuadratureBudget(panel, end, absoluteTolerance);
+        Check.Interval(panel.Start, end);
+        preview?.Charge(0);
+        Used += 15;
+    }
+
+    private void RequireQuadratureBudget(TrajectoryPanel panel, double end, double absoluteTolerance)
+    {
+        if (Remaining < 15 || !(absoluteTolerance > 0) || !double.IsFinite(absoluteTolerance))
+        {
+            throw Failure(TrajectoryFailureCode.NumericalBudgetExceeded, panel.Start, end, panel.RegionIndex,
+                "The remaining work or allocated absolute tolerance cannot support quadrature on this interval.");
         }
     }
 

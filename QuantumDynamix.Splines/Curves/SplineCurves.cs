@@ -30,6 +30,7 @@ public readonly record struct CurveJet3d
 public sealed class SplineCurve3d
 {
     private readonly Vector3d[] controls;
+    private readonly bool useReducedTangentJet;
     public SplineDefinition Definition { get; }
     public IReadOnlyList<Vector3d> ControlPoints { get; }
     public double Minimum => Definition.Minimum;
@@ -43,6 +44,8 @@ public sealed class SplineCurve3d
         if (controls.Length != definition.ControlPointCount) { throw new ArgumentException("Control count does not match the spline definition.", nameof(controlPoints)); }
         Definition = definition;
         ControlPoints = Array.AsReadOnly(controls);
+        useReducedTangentJet = definition.SupportsReducedSpatialJet
+            && controls.All(point => point.MaxAbsComponent <= 1e100);
         if (definition.IsPeriodic)
         {
             double positionScale = System.Math.Max(1, controls.Max(p => (p - controls[0]).Length));
@@ -74,15 +77,56 @@ public sealed class SplineCurve3d
             points.Concat(points.Take(degree)));
     }
 
-    public CurveJet3d Evaluate(double parameter, EvaluationSide side = EvaluationSide.Automatic)
+    public CurveJet3d Evaluate(double parameter, EvaluationSide side = EvaluationSide.Automatic) =>
+        Evaluate(parameter, side, 3);
+
+    internal CurveJet3d EvaluateTangentJet(double parameter, EvaluationSide side) =>
+        Evaluate(parameter, side, useReducedTangentJet ? 1 : 3);
+
+    internal CurveJet3d Evaluate(double parameter, EvaluationSide side, int derivativeOrder)
     {
-        SplineBasisSample basis = Definition.EvaluateBasis(parameter, 3, side);
-        Vector3d[] values = new Vector3d[4];
-        for (int order = 0; order <= 3; order++)
+        CheckJetOrder(derivativeOrder);
+        long entries = BasisEntries(derivativeOrder);
+        Span<double> basis = entries <= 128 ? stackalloc double[(int)entries] : new double[entries];
+        return Evaluate(parameter, side, derivativeOrder, basis);
+    }
+
+    internal void EvaluateBatch(ReadOnlySpan<double> parameters, Span<CurveJet3d> destination,
+        EvaluationSide side, int derivativeOrder)
+    {
+        CheckJetOrder(derivativeOrder);
+        if (destination.Length < parameters.Length) { throw new ArgumentException("The jet buffer is too short.", nameof(destination)); }
+        long entries = BasisEntries(derivativeOrder);
+        Span<double> basis = entries <= 128 ? stackalloc double[(int)entries] : new double[entries];
+        for (int i = 0; i < parameters.Length; i++)
         {
-            for (int j = 0; j < basis.Count; j++) { values[order] += controls[basis.FirstControlPoint + j] * basis[order, j]; }
+            destination[i] = Evaluate(parameters[i], side, derivativeOrder, basis);
         }
-        int available = side == EvaluationSide.Automatic ? System.Math.Clamp(Definition.ContinuityAt(parameter), 0, 3) : 3;
+    }
+
+    private long BasisEntries(int order) => (order + 1L) * (Definition.Degree + 1);
+
+    private static void CheckJetOrder(int derivativeOrder)
+    {
+        if (derivativeOrder is < 0 or > 3) { throw new ArgumentOutOfRangeException(nameof(derivativeOrder)); }
+    }
+
+    private CurveJet3d Evaluate(double parameter, EvaluationSide side, int derivativeOrder, Span<double> basis)
+    {
+        Check.Argument(parameter, Minimum, Maximum, side);
+        int first = Definition.EvaluateBasisInto(parameter, derivativeOrder, side, basis);
+        int count = Definition.Degree + 1;
+        Span<Vector3d> values = stackalloc Vector3d[4];
+        values.Clear();
+        for (int order = 0; order <= derivativeOrder; order++)
+        {
+            ReadOnlySpan<double> row = basis.Slice(order * count, count);
+            Vector3d value = default;
+            for (int j = 0; j < count; j++) { value += controls[first + j] * row[j]; }
+            values[order] = value;
+        }
+        int available = side == EvaluationSide.Automatic && derivativeOrder > 0
+            ? System.Math.Clamp(Definition.ContinuityAt(parameter), 0, derivativeOrder) : derivativeOrder;
         return new(values[0], values[1], values[2], values[3], available);
     }
 

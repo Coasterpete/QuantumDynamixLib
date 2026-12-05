@@ -2,6 +2,7 @@ namespace QuantumDynamix.Mathematics;
 
 internal readonly record struct QuadratureLimits(double AbsoluteTolerance, double RelativeTolerance, int MaximumDepth, int MaximumEvaluations);
 internal readonly record struct Integral(double Value, double EstimatedAbsoluteError, int Evaluations, int Subintervals);
+internal readonly record struct QuadratureLeaf(double Start, double End, double Value);
 
 internal sealed class KernelConvergenceException(string message, int iterations, double residual) : InvalidOperationException(message)
 {
@@ -33,7 +34,10 @@ internal static class GaussKronrod
     }
 
     internal static Integral Integrate(Func<double, double> function, double minimum, double maximum,
-        QuadratureLimits settings)
+        QuadratureLimits settings) => Integrate(function, minimum, maximum, settings, null);
+
+    internal static Integral Integrate(Func<double, double> function, double minimum, double maximum,
+        QuadratureLimits settings, List<QuadratureLeaf>? adaptiveLeaves)
     {
         ArgumentNullException.ThrowIfNull(function);
         if (minimum == maximum) { return new(0, 0, 0, 0); }
@@ -42,11 +46,14 @@ internal static class GaussKronrod
             Integral reversed = Integrate(function, maximum, minimum, settings);
             return reversed with { Value = -reversed.Value };
         }
-        var intervals = new List<Interval> { Rule(minimum, maximum, 0) };
+        Interval initial = Rule(minimum, maximum, 0);
         int evaluations = 15;
-        double total = intervals[0].Value;
-        double error = intervals[0].Error;
+        double total = initial.Value;
+        double error = initial.Error;
         double tolerance = settings.AbsoluteTolerance + settings.RelativeTolerance * System.Math.Abs(total);
+        if (error <= tolerance) { return new(total, error, evaluations, 1); }
+
+        var intervals = new List<Interval>(4) { initial };
         while (error > tolerance)
         {
             int worst = 0;
@@ -70,6 +77,11 @@ internal static class GaussKronrod
             tolerance = settings.AbsoluteTolerance + settings.RelativeTolerance * System.Math.Abs(total);
         }
         if (!double.IsFinite(total) || !double.IsFinite(error)) { throw new ArithmeticException("Quadrature exceeds finite range."); }
+        if (adaptiveLeaves is not null)
+        {
+            intervals.Sort(static (left, right) => left.Minimum.CompareTo(right.Minimum));
+            foreach (Interval interval in intervals) { adaptiveLeaves.Add(new(interval.Minimum, interval.Maximum, interval.Value)); }
+        }
         return new(total, error, evaluations, intervals.Count);
 
         Interval Rule(double a, double b, int depth)

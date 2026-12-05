@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <TieredCompilation>false</TieredCompilation>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="QuantumDynamixLib" HintPath="$(SdkBinaries)/QuantumDynamixLib.dll" />
+    <Reference Include="QuantumDynamix.Mathematics" HintPath="$(SdkBinaries)/QuantumDynamix.Mathematics.dll" />
+  </ItemGroup>
+</Project>

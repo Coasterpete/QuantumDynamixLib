@@ -1,4 +1,5 @@
 using System;
+using QuantumDynamix.Math.Numerics;
 using System.Collections.Generic;
 using QuantumDynamix.Math;
 using QuantumDynamix.Math.Functions;
@@ -91,15 +92,17 @@ public sealed class HeartlineReconstructionException : InvalidOperationException
     public int WorkUsed { get; }
 }
 
-internal sealed class ReconstructionWork(int maximumWork)
+internal sealed class ReconstructionWork(int maximumWork, PreviewWorkBudget? preview = null)
 {
+    internal PreviewWorkBudget? Preview => preview;
     internal int Used { get; private set; }
     internal int Remaining => maximumWork - Used;
     internal double StationError { get; set; }
     internal double TimeError { get; set; }
 
-    internal void Charge(double? station = null, int count = 1)
+    internal void Charge(double? station = null, int count = 1, bool chargePreview = true)
     {
+        if (chargePreview) { preview?.Charge(count); }
         if (count > Remaining)
         {
             throw Fail(HeartlineFailureCode.NumericalBudgetExceeded, "The reconstruction work limit was exhausted.",

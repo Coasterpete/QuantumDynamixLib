@@ -103,7 +103,7 @@ public readonly record struct Vector3d
         return new(value.X / scalar, value.Y / scalar, value.Z / scalar);
     }
 
-    private double MaxAbsComponent => System.Math.Max(System.Math.Abs(X),
+    internal double MaxAbsComponent => System.Math.Max(System.Math.Abs(X),
         System.Math.Max(System.Math.Abs(Y), System.Math.Abs(Z)));
 
     private static void RequireFiniteScalar(double scalar)

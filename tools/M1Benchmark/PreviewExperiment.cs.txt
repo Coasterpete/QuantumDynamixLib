@@ -1,0 +1,314 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using QuantumDynamix.FVD;
+using QuantumDynamix.Geometry;
+using QuantumDynamix.Math;
+using QuantumDynamix.Math.Functions;
+using QuantumDynamix.Math.Numerics;
+using QuantumDynamix.Math.Timelines;
+using QuantumDynamix.Splines.Curves;
+using QuantumDynamix.Track;
+
+public static class M1PreviewExperiment
+{
+    private const int WorkLimit = 100_000_000;
+    private const double Length = 600;
+    private static readonly HeartlineReconstructionSettings Settings = new([1e-10])
+    {
+        PositionToleranceMetres = 2e-6, FrameAngleToleranceRadians = 2e-6, CurvatureTolerancePerMetre = 2e-7,
+        UnbankedRollRateToleranceRadiansPerMetre = 2e-7, BankJoinToleranceRadians = 1e-10,
+        StationMappingToleranceMetres = 1e-8, TimeMappingToleranceSeconds = 1e-8,
+        MinimumForwardSpeedMetresPerSecond = 1e-4, MaximumStepMetres = 1, MaximumWork = 8_000_000
+    };
+
+    public static void Run(int repetitions)
+    {
+        Console.WriteLine("fixture,operation,run,ms,managed_bytes,work,reused_metres,stop,cover_start,cover_end");
+        foreach (bool varied in new[] { false, true })
+        {
+            string label = varied ? "varied" : "low-curvature";
+            var fixture = new Fixture(varied);
+            for (int i = 0; i < System.Math.Min(repetitions, 8); i++)
+            {
+                var cold = new HeartlinePreviewSession();
+                var request = fixture.Baseline;
+                Measure(label, "cold-session", i, () => cold.Submit(new(0, request, Settings, new(0, 100), WorkLimit, true)));
+                if (i < 5) { MeasureFull(label, i, request); }
+            }
+
+            var ready = Prepare(fixture);
+            for (int i = 0; i < repetitions; i++)
+            {
+                int revision = i + 1;
+                Measure(label, "warm-unchanged", i, () => ready.Submit(new(revision, fixture.Baseline, Settings, new(300, 400), WorkLimit, true)));
+            }
+
+            foreach ((string operation, int region) in new[] { ("early", 0), ("middle", 3), ("late", 5) })
+            {
+                var session = Prepare(fixture);
+                var edit = new PreviewInterval(region * 100, (region + 1) * 100);
+                HeartlinePreviewResult? last = null;
+                HeartlineReconstructionRequest? latestRequest = null;
+                for (int i = 0; i < repetitions; i++)
+                {
+                    int revision = i + 1;
+                    var request = fixture.Edit(region, i);
+                    latestRequest = request;
+                    last = Measure(label, operation, i, () => session.Submit(new(revision, request, Settings, edit, WorkLimit, true)));
+                    if (last.Stop != PreviewStop.Complete) { throw new InvalidOperationException(last.Failure?.ToString()); }
+                }
+                Compare(label, operation, last!, HeartlineReconstructor.Reconstruct(latestRequest!, Settings));
+            }
+
+            var rapid = Prepare(fixture);
+            for (int i = 0; i < repetitions; i++)
+            {
+                int revision = i + 1;
+                int region = i % 3 == 0 ? 0 : i % 3 == 1 ? 3 : 5;
+                var request = fixture.Edit(region, i);
+                Measure(label, "repeated-mixed", i, () => rapid.Submit(new(revision, request, Settings,
+                    new(region * 100, (region + 1) * 100), WorkLimit, true)));
+            }
+
+            var preCancelled = Prepare(fixture);
+            for (int i = 0; i < repetitions; i++)
+            {
+                int revision = i + 1;
+                Measure(label, "pre-cancelled", i, () => preCancelled.Submit(
+                    new(revision, fixture.Baseline, Settings, new(0, 100), WorkLimit, true), new CancellationToken(true)));
+            }
+            for (int i = 0; i < System.Math.Min(repetitions, 8); i++)
+            {
+                CancelWhileRunning(fixture, label, i, false);
+                CancelWhileRunning(fixture, label, i, true);
+            }
+
+            var limited = new HeartlinePreviewSession();
+            Measure(label, "partial-budget", 0, () => limited.Submit(new(0, fixture.Baseline, Settings, new(0, 100), 32_000, true)));
+        }
+        MeasureSeeds();
+        using var process = Process.GetCurrentProcess();
+        Console.WriteLine($"# peak_working_set_bytes={process.PeakWorkingSet64}");
+    }
+
+    private static HeartlinePreviewSession Prepare(Fixture fixture)
+    {
+        var session = new HeartlinePreviewSession();
+        var initial = session.Submit(new(0, fixture.Baseline, Settings, new(0, Length), WorkLimit, true));
+        if (initial.Stop != PreviewStop.Complete) { throw new InvalidOperationException(initial.Failure?.ToString()); }
+        return session;
+    }
+
+    private static HeartlinePreviewResult Measure(string fixture, string operation, int run, Func<HeartlinePreviewResult> action)
+    {
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        HeartlinePreviewResult result = action();
+        Print(fixture, operation, run, Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+            GC.GetAllocatedBytesForCurrentThread() - allocated, result);
+        return result;
+    }
+
+    private static void MeasureFull(string fixture, int run, HeartlineReconstructionRequest request)
+    {
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        var source = HeartlineReconstructor.Reconstruct(request, Settings);
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Console.WriteLine($"{fixture},full-reconstruction,{run},{ms:F6},{bytes},{source.Diagnostics.WorkUsed},0,Complete,0,{source.LengthMetres:R}");
+    }
+
+    private static void Print(string fixture, string operation, int run, double milliseconds,
+        long bytes, HeartlinePreviewResult result)
+    {
+        Console.WriteLine($"{fixture},{operation},{run},{milliseconds:F6},{bytes},{result.WorkUsed},{result.ReusedThrough:R},{result.Stop},{result.Coverage?.Interval.Start:R},{result.Coverage?.Interval.End:R}");
+    }
+
+    private static void CancelWhileRunning(Fixture fixture, string label, int run, bool supersede)
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var token = new CancellationTokenSource();
+        var session = new HeartlinePreviewSession();
+        var blocked = fixture.Edit(0, run, s =>
+        {
+            if (s is <= 0 or >= 100) { return; }
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(10))) { throw new TimeoutException("Preview gate did not release."); }
+        });
+        Task<(HeartlinePreviewResult Result, long Bytes)> running = Task.Run(() =>
+        {
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            var result = session.Submit(new(0, blocked, Settings, new(0, 100), WorkLimit, true), token.Token);
+            return (result, GC.GetAllocatedBytesForCurrentThread() - start);
+        });
+        long cancellationStart = 0;
+        try
+        {
+            if (!entered.Wait(TimeSpan.FromSeconds(10))) { throw new TimeoutException("Preview did not enter the probe."); }
+            cancellationStart = Stopwatch.GetTimestamp();
+            if (supersede)
+            {
+                var successor = session.Submit(new(1, fixture.Baseline, Settings, new(0, 100), 1, true));
+                if (successor.Stop != PreviewStop.BudgetExhausted) { throw new InvalidOperationException("Unexpected successor status."); }
+            }
+            else { token.Cancel(); }
+        }
+        finally { release.Set(); }
+
+        var (old, bytes) = running.GetAwaiter().GetResult();
+        if (old.Stop != (supersede ? PreviewStop.Superseded : PreviewStop.Cancelled))
+        { throw new InvalidOperationException("Wrong stop reason."); }
+        Print(label, supersede ? "superseded-in-flight" : "cancelled-in-flight", run,
+            Stopwatch.GetElapsedTime(cancellationStart).TotalMilliseconds, bytes, old);
+    }
+
+    private static void Compare(string fixture, string operation, HeartlinePreviewResult preview, ReconstructedHeartline full)
+    {
+        var coverage = preview.Coverage!.Value;
+        double minimum = coverage.Interval.Start, maximum = coverage.Interval.End;
+        int cells = (int)System.Math.Ceiling((maximum - minimum) / 0.3);
+        var stations = new SortedSet<double>(Enumerable.Range(0, cells + 1).Select(i => minimum + (maximum - minimum) * i / cells));
+        foreach (double at in full.BoundaryStationsMetres)
+        {
+            foreach (double nearby in new[] { System.Math.BitDecrement(at), at, System.Math.BitIncrement(at) })
+            { if (nearby >= minimum && nearby <= maximum) { stations.Add(nearby); } }
+        }
+        double position = 0, station = 0, frame = 0, bank = 0, time = 0, velocity = 0, acceleration = 0;
+        int samples = 0, matchingFailures = 0;
+        foreach (double s in stations)
+        {
+            foreach (EvaluationSide side in new[] { EvaluationSide.Left, EvaluationSide.Right })
+            {
+                if ((s == minimum && !coverage.LeftAtStart && side == EvaluationSide.Left)
+                    || (s == maximum && !coverage.RightAtEnd && side == EvaluationSide.Right)) { continue; }
+                ReconstructedHeartlineSample a;
+                try { a = full.Evaluate(s, side); }
+                catch (HeartlineReconstructionException referenceFailure)
+                {
+                    try { preview.Evaluate(s, side); }
+                    catch (HeartlineReconstructionException previewFailure)
+                    {
+                        if (previewFailure.Failure.Code != referenceFailure.Failure.Code)
+                        { throw new InvalidOperationException("Preview and reference diagnostics differ.", previewFailure); }
+                        matchingFailures++;
+                        continue;
+                    }
+                    throw new InvalidOperationException("The preview accepted a station rejected by full reconstruction.", referenceFailure);
+                }
+                var b = preview.Evaluate(s, side);
+                position = System.Math.Max(position, (a.UnbankedFrame.Position - b.UnbankedFrame.Position).Length);
+                station = MaximumDifference(station, a.Motion.HeartlineStationMetres, b.Motion.HeartlineStationMetres);
+                frame = System.Math.Max(frame, System.Math.Max(FrameAngle(a.UnbankedFrame, b.UnbankedFrame), FrameAngle(a.BankedFrame, b.BankedFrame)));
+                bank = MaximumDifference(bank, a.BankRadians, b.BankRadians);
+                time = MaximumDifference(time, a.Motion.ElapsedSeconds, b.Motion.ElapsedSeconds);
+                velocity = MaximumDifference(velocity, a.Motion.HeartlineVelocityMetresPerSecond, b.Motion.HeartlineVelocityMetresPerSecond);
+                acceleration = MaximumDifference(acceleration, a.Motion.LongitudinalAccelerationMetresPerSecondSquared, b.Motion.LongitudinalAccelerationMetresPerSecondSquared);
+                acceleration = MaximumDifference(acceleration, a.LateralCoordinateAccelerationMetresPerSecondSquared, b.LateralCoordinateAccelerationMetresPerSecondSquared);
+                acceleration = MaximumDifference(acceleration, a.VerticalCoordinateAccelerationMetresPerSecondSquared, b.VerticalCoordinateAccelerationMetresPerSecondSquared);
+                samples++;
+            }
+        }
+        Console.WriteLine($"# {fixture},{operation},samples={samples},matching_failures={matchingFailures},position={position:R},station={station:R},frame={frame:R},bank={bank:R},time={time:R},speed={velocity:R},acceleration={acceleration:R}");
+        if (position > 2e-5 || station > 2e-5 || frame > 2e-5 || bank > 2e-5 || time > 2e-7 || velocity > 2e-6 || acceleration > 5e-4)
+        { throw new InvalidOperationException("Preview differs from the full reference by more than its comparison tolerances."); }
+    }
+
+    private static double MaximumDifference(double max, double a, double b) => System.Math.Max(max, System.Math.Abs(a - b));
+
+    private static double FrameAngle(CurveFrame a, CurveFrame b)
+    {
+        // For the relative rotation, its skew part gives twice sin(angle).
+        if (a == b) { return 0; }
+        var sine = new Vector3d(Vector3d.Dot(a.Up, b.Left) - Vector3d.Dot(a.Left, b.Up),
+            Vector3d.Dot(a.Forward, b.Up) - Vector3d.Dot(a.Up, b.Forward),
+            Vector3d.Dot(a.Left, b.Forward) - Vector3d.Dot(a.Forward, b.Left));
+        double trace = Vector3d.Dot(a.Forward, b.Forward) + Vector3d.Dot(a.Left, b.Left) + Vector3d.Dot(a.Up, b.Up);
+        return System.Math.Atan2(sine.Length, trace - 1);
+    }
+
+    private static void MeasureSeeds()
+    {
+        var curve = SplineCurve3d.Clamped([new(0, 0, 0), new(1, 8, 0), new(2, -5, 0), new(3, 8, 1), new(4, 0, 0), new(5, 0, 0)],
+            5, [1, 0.2, 2, 0.3, 1.5, 1]);
+        var map = new ArcLengthMap(curve, new QuadratureSettings(1e-9, 0), true);
+        int count = 4096;
+        for (int run = -1; run < 5; run++)
+        {
+            foreach (bool seeded in new[] { false, true })
+            {
+                int solves = 0, used = 0;
+                double maxError = 0;
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 0; i < count; i++)
+                {
+                    double station = map.Length * (i + 0.375) / count;
+                    bool acceptedSeed = false;
+                    ArcLengthInversion result = seeded ? map.InvertSeeded(station, out acceptedSeed) : map.Invert(station);
+                    if (acceptedSeed) { used++; }
+                    solves += result.Iterations;
+                    maxError = System.Math.Max(maxError, System.Math.Abs(result.StationResidual) + result.EstimatedLengthError);
+                }
+                double time = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if (run >= 0) { Console.WriteLine($"# seeds={seeded},run={run},n={count},ms={time:F6},iterations={solves},used={used},max_m={maxError:R}"); }
+            }
+        }
+    }
+
+    private sealed class Fixture
+    {
+        private readonly bool varied;
+        private readonly Region[] regions;
+        private readonly LongitudinalTrajectory motion;
+        private readonly ScalarTimeline? bank;
+
+        internal Fixture(bool varied)
+        {
+            this.varied = varied;
+            var acceleration = new ScalarTimeline(ProfileDomain.Distance, [FunctionSegment.Transition(0, Length, 0, 0)]);
+            var region = new Region(ProfileDomain.Distance, 0, Length, new Dictionary<string, ScalarTimeline> { ["motion"] = acceleration });
+            motion = new LongitudinalAccelerationProfile([new(region, "motion")], -1, [0, 0, 0, 0])
+                .IntegrateDistance(20, new(1e-9, 1e-9, 32, 100_000));
+            if (varied)
+            {
+                bank = Timeline(0, Length, s => 0.15 * System.Math.Sin(2 * System.Math.PI * s / 100 + 0.2));
+            }
+            regions = Enumerable.Range(0, 6).Select(i => RegionAt(i, 0)).ToArray();
+            Baseline = new(regions, "lateral", "vertical", motion, RigidPose3d.Identity, bank);
+        }
+
+        internal HeartlineReconstructionRequest Baseline { get; }
+
+        internal HeartlineReconstructionRequest Edit(int region, int run, Action<double>? observe = null)
+        {
+            var copy = (Region[])regions.Clone();
+            copy[region] = RegionAt(region, run % 2 == 0 ? 0.005 : 0.01, observe);
+            return new(copy, "lateral", "vertical", motion, RigidPose3d.Identity, bank);
+        }
+
+        private Region RegionAt(int index, double edit, Action<double>? observe = null)
+        {
+            double start = 100 * index, end = start + 100;
+            const double phase = 2 * System.Math.PI / 100;
+            return new(ProfileDomain.Distance, start, end, new Dictionary<string, ScalarTimeline>
+            {
+                ["lateral"] = Timeline(start, end, s =>
+                {
+                    observe?.Invoke(s);
+                    double x = phase * (s - start);
+                    double bump = System.Math.Sin(x / 2);
+                    return (varied ? 4 * System.Math.Sin(x) : 0) + edit * bump * bump;
+                }),
+                ["vertical"] = Timeline(start, end, s => varied ? 2 * System.Math.Sin(2 * phase * (s - start) + 0.3) : 0)
+            });
+        }
+
+        private static ScalarTimeline Timeline(double start, double end, Func<double, double> value) =>
+            new(ProfileDomain.Distance, [new CustomFunction(start, end, (x, _) => new(value(x), derivativeOrder: 0))]);
+    }
+}

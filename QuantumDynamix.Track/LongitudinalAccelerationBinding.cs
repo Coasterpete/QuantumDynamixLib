@@ -13,6 +13,7 @@ public sealed class LongitudinalAccelerationBinding
     public Region Region { get; }
     public string ChannelId { get; }
     public ProfileDomain Domain => Region.Domain;
+    internal bool UsesRejectBoundary => timeline.Boundary == BoundaryPolicy.Reject;
 
     public LongitudinalAccelerationBinding(Region region, string channelId)
     {

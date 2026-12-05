@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using QuantumDynamix.Geometry;
 using QuantumDynamix.Math;
 using QuantumDynamix.Math.Numerics;
@@ -68,11 +69,15 @@ internal readonly struct HeartlineRotationPiece
     {
         if (end == Start) { return (Vector3d.Zero, 0); }
         HeartlineRotationPiece piece = this;
+        // All three components visit the same 15 nodes in the first panel, in the same order.
+        // Their later adaptive subdivisions can differ and still evaluate the original integrand.
+        const int firstPanelNodes = 15;
+        Vector3d[]? tangents = work.Preview is null ? null : ArrayPool<Vector3d>.Shared.Rent(firstPanelNodes);
         try
         {
-            QuadratureResult x = Integrate(Vector3d.UnitX);
-            QuadratureResult y = Integrate(Vector3d.UnitY);
-            QuadratureResult z = Integrate(Vector3d.UnitZ);
+            QuadratureResult x = Integrate(Vector3d.UnitX, true);
+            QuadratureResult y = Integrate(Vector3d.UnitY, false);
+            QuadratureResult z = Integrate(Vector3d.UnitZ, false);
             return (new(x.Value, y.Value, z.Value), x.EstimatedAbsoluteError + y.EstimatedAbsoluteError + z.EstimatedAbsoluteError);
         }
         catch (NumericalConvergenceException ex)
@@ -81,16 +86,27 @@ internal readonly struct HeartlineRotationPiece
                 "Position quadrature exhausted its budget.", (Start, end),
                 measurement: ("Position quadrature error estimate", "m", ex.Residual, tolerance), inner: ex);
         }
+        finally
+        {
+            if (tangents is not null) { ArrayPool<Vector3d>.Shared.Return(tangents); }
+        }
 
-        QuadratureResult Integrate(Vector3d axis)
+        QuadratureResult Integrate(Vector3d axis, bool fillFirstPanel)
         {
             if (!(tolerance / 3 > 0) || work.Remaining < 15)
             { throw work.Fail(HeartlineFailureCode.NumericalBudgetExceeded, "Insufficient work or tolerance for position quadrature.",
                 (piece.Start, end)); }
+            int node = 0;
             return AdaptiveGaussKronrod.Integrate(s =>
             {
                 work.Charge(s);
-                Vector3d tangent = piece.Orientation(s).Rotate(Vector3d.UnitX);
+                Vector3d tangent;
+                if (tangents is not null && node < firstPanelNodes)
+                {
+                    if (fillFirstPanel) { tangents[node] = piece.Orientation(s).Rotate(Vector3d.UnitX); }
+                    tangent = tangents[node++];
+                }
+                else { tangent = piece.Orientation(s).Rotate(Vector3d.UnitX); }
                 return Vector3d.Dot(axis, tangent);
             }, piece.Start, end, new QuadratureSettings(tolerance / 3, 0, int.MaxValue, work.Remaining));
         }

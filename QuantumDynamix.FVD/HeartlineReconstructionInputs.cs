@@ -23,6 +23,19 @@ internal sealed class HeartlineReconstructionInputs
     internal IReadOnlyList<(string, double, RegionJoinDiagnostic)> AccelerationJoins { get; }
     internal IReadOnlyList<(double, RegionJoinDiagnostic)> BankJoins { get; }
 
+    internal double StationAtTransverseBoundary(double coordinate) => transverse.StationAtBoundary(coordinate);
+
+    internal bool HasMatchingBoundary(HeartlineReconstructionInputs previous, double station)
+    {
+        if (Array.BinarySearch(Boundaries, station) < 0) { return false; }
+        bool pinned = motionPins.TryGetValue(station, out var pin);
+        bool priorPinned = previous.motionPins.TryGetValue(station, out var priorPin);
+        return pinned == priorPinned && pin == priorPin
+            && transverse.LimitsMatch(previous.transverse, station)
+            && (banking is null ? previous.banking is null : previous.banking is not null
+                && banking.LimitsMatch(previous.banking, station));
+    }
+
     internal HeartlineReconstructionInputs(HeartlineReconstructionRequest request,
         HeartlineReconstructionSettings settings, ReconstructionWork work)
     {
@@ -277,6 +290,22 @@ internal sealed class HeartlineReconstructionInputs
             if (coordinate <= coordinates[upper - 1]) { return (coordinates[upper - 1], EvaluationSide.Right); }
             if (coordinate >= coordinates[upper]) { return (coordinates[upper], EvaluationSide.Left); }
             return (coordinate, side);
+        }
+
+        internal double StationAtBoundary(double coordinate)
+        {
+            int index = Array.BinarySearch(coordinates, coordinate);
+            if (index >= 0) { return Stations[index]; }
+            int upper = ~index;
+            // A region outside the traversal can only affect its nearest inward end.
+            return Stations[System.Math.Max(0, upper - 1)];
+        }
+
+        internal bool LimitsMatch(ResolvedAxis previous, double station)
+        {
+            int a = Array.BinarySearch(Stations, station);
+            int b = Array.BinarySearch(previous.Stations, station);
+            return a < 0 ? b < 0 : b >= 0 && coordinates[a] == previous.coordinates[b];
         }
     }
 }
