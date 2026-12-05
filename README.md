@@ -11,9 +11,13 @@ documentation.
 the compiled SDK through its public APIs and own the editor, rendering,
 interaction, and project workflows.
 
-**[Download SDK v1.0.0-alpha.1](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.1)**
-Use the compiled .NET 10 SDK from the GitHub pre-release or
-[build the SDK from source](#build-the-release-sdk).
+**[Download SDK v1.0.0-alpha.2 — Advanced Computational Geometry](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.2)**
+
+The Windows x64-qualified .NET 10 pre-release includes the matching DLL pair,
+XML API documentation, C# examples, and a [printable developer reference](https://github.com/Coasterpete/QuantumDynamixLib/releases/download/v1.0.0-alpha.2/QuantumDynamixLib-Alpha-2-Developer-Reference.pdf).
+See the [Alpha 2 release notes](docs/Alpha2ReleaseNotes.md) and
+[qualification record](docs/Alpha2Qualification.md), or [build from source](#build-the-release-sdk).
+[Alpha 1 — Computational Performance Foundation](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.1) remains available.
 
 Licensed under the [MIT License](LICENSE).
 
@@ -134,8 +138,9 @@ GPU probes live in standalone benchmark tooling.
 | Source area | Public SDK |
 | --- | --- |
 | `QuantumDynamix.Math` | Double-precision vectors, 3×3 matrices, and Hamilton quaternions. Easing functions, time and distance timelines, feature-relative anchors, and multichannel regions with sided evaluation and join diagnostics. |
-| `QuantumDynamix.Splines`, `QuantumDynamix.Geometry` | Scalar and spatial B-splines and NURBS with analytic derivatives, constrained fitting, and nondestructive smoothing. Rigid poses, curve curvature, arc-length maps, and rotation-minimizing frames. |
-| `QuantumDynamix.Track` | Banked heartlines, offset spines, and configurable rail arrangements and cross-sections. Rail surface queries, independent spine and rail distance maps, gauge measurements, and geometry diagnostics. Region-based longitudinal acceleration profiles integrate to speed and station for time-authored motion, or to speed and elapsed time for distance-authored motion. Time-authored motion can stop or reverse. Distance-authored motion requires verified positive forward speed. |
+| `QuantumDynamix.Splines` | Immutable scalar and spatial B-spline and NURBS editing, Bézier extraction, bounded approximation, and tensor-product surfaces with sided analytical derivatives, isocurves, and supported edits. |
+| `QuantumDynamix.Geometry` | Affine transforms, C0–C3 and G0–G2 continuity, surface differential geometry, conservative tessellation, indexed FP64 meshes, local FP32 conversion, length and area, deterministic BVH, sided proximity and intersection witnesses, and static clearance screening. |
+| `QuantumDynamix.Track` | Banked heartlines, offset spines, configurable rail arrangements, and independent distance maps. Section sweeps and transitions, repeated ties and connections, and revision-aware mesh publication. Regional longitudinal motion integrates time, speed, and station. |
 | `QuantumDynamix.Physics` | Newton–Euler rigid-body dynamics with RK4 and spherical or revolute multibody constraints with projected implicit-midpoint integration. Revolute joints allow independent wheel spin and report bearing reactions. Wheel/rail contact provides signed-gap geometry on declared smooth patches, first-order rigid normal impulses, and a separate compliant normal-contact solver using caller-supplied power-law coefficients. |
 | `QuantumDynamix.FVD` | Forward force-vector design (FVD) evaluation for an ideal point with prescribed heartline motion. It calculates world coordinate acceleration and specific force in the banked track frame, using caller-supplied gravity. Numerical 3D heartline reconstruction uses prescribed longitudinal motion, transverse coordinate acceleration, and banking. Quintic track spline fitting includes sampled forward verification. |
 | `QuantumDynamix.Supports` | Straight support-member geometry between a named rail-section datum and a supplied foundation point. |
@@ -152,9 +157,9 @@ limits at joins, units, numerical tolerances, and solver failure diagnostics.
 | Status | Capability |
 | --- | --- |
 | Public SDK | Faster existing longitudinal motion, arc-length evaluation, and full FVD reconstruction and fit. The existing independently sampled forward-verification path remains the engineering acceptance path. |
-| Internal | Caller-owned batch buffers, revisioned preview sessions, validated checkpoints, dependency invalidation, cancellation, capped work, and partial coverage. |
-| Experimental | Optional adaptive arc-length seeds and standalone DirectX 12 and Vulkan compute measurements. |
-| Planned | Advanced computational geometry and inverse FVD. |
+| Internal | FVD reconstruction preview sessions, validated checkpoints, dependency invalidation, cancellation, capped work, and partial coverage. |
+| Experimental | Optional adaptive arc-length seeds and standalone DirectX 12 and Vulkan benchmark probes. |
+| Future development | Inverse FVD and nonlinear optimization in provisional Alpha 3. |
 
 | Measured workload | M1 result |
 | --- | --- |
@@ -184,8 +189,7 @@ Nonzero distance-authored acceleration still uses nested quadrature. The GPU
 probes cover curve positions, with production geometry and engineering
 verification on the CPU. Full vehicle simulation, tangential wheel/rail
 friction, traction and braking, and structural support analysis remain outside
-the current capabilities. Future work starts with advanced computational
-geometry and inverse FVD. The planned desktop application owns rendering and UI.
+the current capabilities. Alpha 2 geometry is public. The planned desktop application owns rendering and UI.
 
 ## M3.x development status
 
@@ -227,7 +231,26 @@ Reconstruction `WorkUsed` stayed at **4,320,117** across all four steps.
 The report records the numerical comparisons and timing ranges.
 [M3.3 Phase 2 benchmark report](docs/M3.3Phase2Benchmark.md)
 
+## Provisional SDK roadmap
+
+- **Alpha 1 — Computational Performance Foundation**
+- **Alpha 2 — Advanced Computational Geometry**
+- **Alpha 3 — Consolidated Rapid Engineering Development**, covering inverse FVD, nonlinear optimization, advanced computational mathematics, advanced vehicle dynamics, telemetry, dynamic clearance, ride operations, preliminary structural analysis, and optional production GPU integration.
+- **Beta — Tentative Integration, Stabilization and Validation**
+- **1.0.0 — First Stable SDK Release**
+
+Alpha 3 consolidates the formerly proposed Alpha 3 through Alpha 6 scopes. The roadmap and future release timing are provisional.
+
+### Alpha 2 limits
+
+Physical track sweeps report sampled deviation unless a conservative bound is supplied. General spline intersection topology remains incomplete, and queries can expose toleranced candidates or unresolved coverage. Independently authored surfaces require an explicit stitching policy. Periodic editing retains the documented restrictions. Static clearance covers geometric screening. Varied-curvature FVD preview remains above the 50 ms p95 objective. Alpha 2 is qualified on Windows x64 and carries existing XML documentation warnings. See the [full release limits](docs/Alpha2ReleaseNotes.md#known-limitations).
+
 ## Engineering guides
+
+- [Tessellation, track meshes, and spatial analysis](docs/Alpha2Geometry.md) covers the geometry and static-clearance methods, contracts, and limits.
+- [Alpha 2 developer reference](docs/Alpha2DeveloperReference.md) has short C# examples for geometry, track chunks, and spatial queries.
+- [Alpha 2 qualification](docs/Alpha2Qualification.md), [benchmarks](docs/Alpha2Benchmarks.md), and [release notes](docs/Alpha2ReleaseNotes.md) describe the published scope.
+- [Editable spline geometry and tensor-product surfaces](docs/M2SplineGeometry.md) covers the Alpha 2 curve and surface APIs, numerical contracts, and short C# examples.
 
 - Spline definitions, arc length, easing, timelines, anchors, and constrained
   smoothing. [Spline and timeline foundation](docs/SplineTimelineFoundation.md)

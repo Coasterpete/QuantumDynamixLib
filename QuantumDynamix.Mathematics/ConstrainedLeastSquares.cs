@@ -104,6 +104,13 @@ internal static class ConstrainedLeastSquares
         return new(values, false, qr.Rank, rank, Norm(residuals), maximum, "Constrained least squares converged.");
     }
 
+    internal static double[][]? SolveUnconstrained(double[,] matrix, double[][] rightHandSides)
+    {
+        var factor = new PivotedQr(matrix, false);
+        if (factor.Rank != matrix.GetLength(1)) { return null; }
+        return rightHandSides.Select(factor.Solve).ToArray();
+    }
+
     internal static double Dot(double[] a, double[] b)
     {
         double value = 0;

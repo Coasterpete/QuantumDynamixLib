@@ -23,6 +23,10 @@ A DLL distribution includes:
 
 The default engineering build output is `bin/Release/net10.0`. The companion build output is `QuantumDynamix.Mathematics/bin/Release/net10.0`. Take both sets from the same build. The XML build reports existing CS1591 and CS1573 documentation warnings. The [publication verification](M1PublicationVerification.md) records the exact counts and compatibility results.
 
+## Alpha 2 qualification scope
+
+Download the matching DLL pair from the [Alpha 2 GitHub pre-release](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.2). Verify the ZIP against its SHA-256 companion file. The ZIP includes the printable developer reference and independent examples. The tagged source builds with the ordinary SDK command above. See the [geometry methods](Alpha2Geometry.md), [C# developer reference](Alpha2DeveloperReference.md), and [qualification record](Alpha2Qualification.md).
+
 ## Use the DLL bundle in a separate application
 
 Create or open a .NET 10 application. Copy the DLLs, XML files and manifests into a local `sdk` folder, then add the two references to the application's project file.

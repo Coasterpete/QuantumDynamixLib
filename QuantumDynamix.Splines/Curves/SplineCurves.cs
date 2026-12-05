@@ -91,8 +91,10 @@ public sealed class SplineCurve3d
         return Evaluate(parameter, side, derivativeOrder, basis);
     }
 
-    internal void EvaluateBatch(ReadOnlySpan<double> parameters, Span<CurveJet3d> destination,
-        EvaluationSide side, int derivativeOrder)
+    /// <summary>Evaluates into a caller-owned buffer. If a sample fails, successful preceding entries remain written.</summary>
+    /// <remarks>The derivative order ranges from zero to three. Automatic side retains the usual sided knot conventions.</remarks>
+    public void EvaluateBatch(ReadOnlySpan<double> parameters, Span<CurveJet3d> destination,
+        EvaluationSide side = EvaluationSide.Automatic, int derivativeOrder = 3)
     {
         CheckJetOrder(derivativeOrder);
         if (destination.Length < parameters.Length) { throw new ArgumentException("The jet buffer is too short.", nameof(destination)); }

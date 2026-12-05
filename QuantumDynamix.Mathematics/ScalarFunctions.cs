@@ -121,7 +121,8 @@ internal static class ScalarCheck
 
     internal static void Argument(double value, double minimum, double maximum, KernelSide side)
     {
-        if (!Enum.IsDefined(side)) { throw new ArgumentOutOfRangeException(nameof(side)); }
+        if (side is not (KernelSide.Automatic or KernelSide.Left or KernelSide.Right))
+        { throw new ArgumentOutOfRangeException(nameof(side)); }
         if (!double.IsFinite(value) || value < minimum || value > maximum)
         {
             throw new ArgumentOutOfRangeException(nameof(value), "Argument lies outside the finite function domain.");
