@@ -13,6 +13,23 @@ const int Samples = 4096;
 int runs = args.Length >= 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 30;
 bool legacy = args.Length >= 1 && args[0] == "legacy";
 if (runs < 1) { throw new ArgumentOutOfRangeException(nameof(runs)); }
+#if ALPHA3_API
+if (args.Length > 0 && args[0] == "vehicle")
+{
+    VehicleBenchmark.Run(runs);
+    return;
+}
+if (args.Length > 0 && args[0] == "contact-train")
+{
+    ArticulatedContactBenchmark.Run(runs);
+    return;
+}
+if (args.Length > 0 && args[0] == "structure")
+{
+    StructuralBenchmark.Run(runs);
+    return;
+}
+#endif
 #if ALPHA2_API
 if (args.Length > 0 && args[0] == "track")
 {

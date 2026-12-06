@@ -83,17 +83,22 @@ public sealed class MultibodyState
     public ReadOnlyCollection<RigidBodyState> Bodies { get; }
 
     public MultibodyState(IEnumerable<RigidBodyState> bodies)
+        : this(new List<RigidBodyState>(bodies ?? throw new ArgumentNullException(nameof(bodies))).ToArray())
+    { }
+
+    // The caller transfers exclusive ownership of the freshly populated buffer.
+    internal static MultibodyState FromOwnedArray(RigidBodyState[] bodies) => new(bodies);
+
+    private MultibodyState(RigidBodyState[] copy)
     {
-        ArgumentNullException.ThrowIfNull(bodies);
-        RigidBodyState[] copy = new List<RigidBodyState>(bodies).ToArray();
         if (copy.Length == 0)
         {
-            throw new ArgumentException("At least one body state is required.", nameof(bodies));
+            throw new ArgumentException("At least one body state is required.", "bodies");
         }
 
         foreach (RigidBodyState body in copy)
         {
-            body.Validate(nameof(bodies));
+            body.Validate("bodies");
         }
 
         Bodies = Array.AsReadOnly(copy);

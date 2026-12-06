@@ -14,7 +14,10 @@ namespace QuantumDynamix.Physics;
 public static class WheelRailContactGeometry
 {
     public static WheelRailGeometryResult Query(WheelRailContactSystem system, MultibodyState state,
-        ContactGeometrySettings? settings = null)
+        ContactGeometrySettings? settings = null) => Query(system, state, settings, null);
+
+    internal static WheelRailGeometryResult Query(WheelRailContactSystem system, MultibodyState state,
+        ContactGeometrySettings? settings, StationSamples? stationSamples)
     {
         ArgumentNullException.ThrowIfNull(system);
         system.Dynamics.ValidateState(state);
@@ -26,7 +29,7 @@ public static class WheelRailContactGeometry
             RailContactPatch patch = system.Patch(pair.PatchId);
             try
             {
-                samples.Add(new Search(system.Rails, wheel, patch, state.Bodies[wheel.BodyIndex], settings).Run());
+                samples.Add(new Search(system.Rails, wheel, patch, state.Bodies[wheel.BodyIndex], settings, stationSamples).Run());
             }
             catch (ContactSolveException) { throw; }
             catch (Exception error) when (error is ArithmeticException or ArgumentException or InvalidOperationException)
@@ -53,6 +56,24 @@ public static class WheelRailContactGeometry
         return new(samples.ToArray());
     }
 
+    // Stationary geometry and pure scalar profiles permit exact same-coordinate reuse
+    // within one step. Keep memory bounded and do not share entries between simulations.
+    internal sealed class StationSamples
+    {
+        private const int MaximumEntriesPerPatch = 192;
+        private readonly Dictionary<string, Dictionary<(long, EvaluationSide), RailSample>> samples = new(StringComparer.Ordinal);
+
+        internal RailSample Get(RailGeometry rails, RailContactPatch patch, double station, EvaluationSide side)
+        {
+            if (!samples.TryGetValue(patch.Id, out var byStation)) { samples.Add(patch.Id, byStation = new()); }
+            var key = (BitConverter.DoubleToInt64Bits(station), side);
+            if (byStation.TryGetValue(key, out RailSample value)) { return value; }
+            value = rails.Evaluate(patch.RailId, station, side);
+            if (byStation.Count < MaximumEntriesPerPatch) { byStation.Add(key, value); }
+            return value;
+        }
+    }
+
     private readonly record struct Probe(double S, double V, RailSurfaceSample Surface, Vector3d WheelLocalPoint,
         Vector3d WheelOutwardNormal, double Gap, double Gs, double Gv, double Residual);
 
@@ -61,6 +82,8 @@ public static class WheelRailContactGeometry
         private readonly RailGeometry rails;
         private readonly WheelDefinition wheel;
         private readonly RailContactPatch patch;
+        private readonly StationSamples? stationSamples;
+        private readonly RailDefinition rail;
         private readonly RigidBodyState body;
         private readonly ContactGeometrySettings settings;
         private readonly RigidPose3d pose;
@@ -69,11 +92,13 @@ public static class WheelRailContactGeometry
         private int evaluations;
 
         internal Search(RailGeometry rails, WheelDefinition wheel, RailContactPatch patch,
-            RigidBodyState body, ContactGeometrySettings settings)
+            RigidBodyState body, ContactGeometrySettings settings, StationSamples? stationSamples)
         {
             this.rails = rails;
             this.wheel = wheel;
             this.patch = patch;
+            this.stationSamples = stationSamples;
+            rail = rails.Arrangement.GetRail(patch.RailId);
             this.body = body;
             this.settings = settings;
             pose = new(body.Pose.TransformPoint(wheel.LocalPose.Position),
@@ -143,8 +168,12 @@ public static class WheelRailContactGeometry
             { throw Fail(ContactSolveFailure.GeometryUnresolved, "Search evaluation budget exhausted.", evaluations); }
             double station = patch.StationMinimum + s * stationRange;
             double profile = patch.ProfileMinimum + v * profileRange;
-            RailSurfaceSample surface = rails.EvaluateSurface(patch.RailId, station, patch.BoundaryIndex, profile,
-                s == 1 ? EvaluationSide.Left : EvaluationSide.Right, v == 1 ? EvaluationSide.Left : EvaluationSide.Right);
+            EvaluationSide stationSide = s == 1 ? EvaluationSide.Left : EvaluationSide.Right;
+            EvaluationSide profileSide = v == 1 ? EvaluationSide.Left : EvaluationSide.Right;
+            RailSurfaceSample surface = stationSamples is null
+                ? rails.EvaluateSurface(patch.RailId, station, patch.BoundaryIndex, profile, stationSide, profileSide)
+                : RailGeometry.Surface(rail, stationSamples.Get(rails, patch, station, stationSide),
+                    patch.BoundaryIndex, profile, profileSide);
             Vector3d ds = surface.HeartlineStationDerivative;
             Vector3d dv = surface.ProfileDerivative;
             if (!(ds.Length > 0 && dv.Length > 0)

@@ -2,6 +2,24 @@
 
 QuantumDynamixLib is a standalone C#/.NET 10 engineering SDK. Applications use the public types in the engineering DLL and deploy its matching mathematics DLL. The SDK uses the [MIT license](../LICENSE).
 
+## Download Alpha 3
+
+The Windows x64-qualified pre-release includes the matching DLLs, XML documentation, dependency manifests, MIT license, developer handbook, engineering guides, 12 independent C# examples, and qualification records. Download the SDK ZIP and its SHA-256 sidecar from the release page. [Official Alpha 3 pre-release](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.3)
+
+Run these commands in the download directory. The checksum must match the sidecar before extraction. The example uses the DLLs alongside the extracted usage guide.
+
+```powershell
+$zip = 'QuantumDynamixLib-SDK-v1.0.0-alpha.3.zip'
+$expected = (Get-Content -LiteralPath "$zip.sha256") -split '\s+' | Select-Object -First 1
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ine $expected) {
+    throw 'SDK ZIP SHA-256 mismatch.'
+}
+Expand-Archive -LiteralPath $zip -DestinationPath './QuantumDynamixLib-SDK'
+dotnet run --project ./QuantumDynamixLib-SDK/examples/Example01 -c Release
+```
+
+The release tag identifies the source of the preserved, prequalified ZIP. Its `SOURCE-REVISION.txt` identifies the Alpha 2 commit used as the candidate's build base. `production-source.sha256` records the 150 build and source files checked against the release commit. `qualification/dlls.sha256` identifies the two distributed binaries. [Qualification and performance limits](Alpha3Qualification.md) · [Developer handbook](Alpha3DeveloperHandbook.md)
+
 ## Build the SDK
 
 From the repository root, use the .NET 10 SDK selected in `global.json`.
@@ -21,11 +39,11 @@ A DLL distribution includes:
 | `LICENSE` | MIT license |
 | `SDK-Usage.md` | These integration instructions when supplied with the DLL bundle |
 
-The default engineering build output is `bin/Release/net10.0`. The companion build output is `QuantumDynamix.Mathematics/bin/Release/net10.0`. Take both sets from the same build. The XML build reports existing CS1591 and CS1573 documentation warnings. The [publication verification](M1PublicationVerification.md) records the exact counts and compatibility results.
+The default engineering build output is `bin/Release/net10.0`. The companion build output is `QuantumDynamix.Mathematics/bin/Release/net10.0`. Take both sets from the same build. Alpha 3 adds zero XML documentation warnings to the existing published inventory. [Alpha 3 qualification](Alpha3Qualification.md)
 
-## Alpha 2 qualification scope
+## Earlier pre-releases
 
-Download the matching DLL pair from the [Alpha 2 GitHub pre-release](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.2). Verify the ZIP against its SHA-256 companion file. The ZIP includes the printable developer reference and independent examples. The tagged source builds with the ordinary SDK command above. See the [geometry methods](Alpha2Geometry.md), [C# developer reference](Alpha2DeveloperReference.md), and [qualification record](Alpha2Qualification.md).
+The historical SDK assets remain available for consumers pinned to their compatible DLL pair. [Alpha 1 pre-release](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.1) · [Alpha 2 pre-release](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.2) · [Alpha 2 qualification](Alpha2Qualification.md)
 
 ## Use the DLL bundle in a separate application
 

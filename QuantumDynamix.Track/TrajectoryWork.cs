@@ -2,6 +2,7 @@ using System;
 using QuantumDynamix.Math.Functions;
 using QuantumDynamix.Math.Numerics;
 using QuantumDynamix.Math.Timelines;
+using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.Track;
 
@@ -95,6 +96,33 @@ internal sealed class TrajectoryWork(ProfileDomain domain, int maximumDepth, int
         Check.Interval(panel.Start, end);
         preview?.Charge(0);
         Used += 15;
+    }
+
+    internal bool TryIntegrateZeroAccelerationClock(TrajectoryPanel panel, double end, double timeTolerance,
+        double squaredSpeedTolerance, double inverseSpeed, out QuadratureResult result)
+    {
+        result = default;
+        const int nodesPerPanel = GaussKronrod.PanelSize;
+        // Each elapsed-time node uses the same constant speed and has an outer charge
+        // plus the accounted work of an exactly-zero inner panel.
+        if (preview is not { Remaining: >= nodesPerPanel } || Remaining < nodesPerPanel * (nodesPerPanel + 1)
+            || !(squaredSpeedTolerance > 0) || !(timeTolerance > 0) || !double.IsFinite(inverseSpeed))
+        { return false; }
+        Span<double> nodes = stackalloc double[nodesPerPanel];
+        GaussKronrod.PanelNodes(panel.Start, end, nodes);
+        foreach (double node in nodes)
+        {
+            if (!(node > panel.Start && node < end)) { return false; }
+        }
+        nodes.Fill(inverseSpeed);
+        Integral estimate;
+        try { estimate = GaussKronrod.FirstPanel(panel.Start, end, nodes); }
+        catch (ArithmeticException) { return false; }
+        if (estimate.EstimatedAbsoluteError > timeTolerance) { return false; }
+        preview.Charge(nodesPerPanel);
+        Used += nodesPerPanel * (nodesPerPanel + 1);
+        result = new(estimate.Value, estimate.EstimatedAbsoluteError, estimate.Evaluations, estimate.Subintervals);
+        return true;
     }
 
     private void RequireQuadratureBudget(TrajectoryPanel panel, double end, double absoluteTolerance)

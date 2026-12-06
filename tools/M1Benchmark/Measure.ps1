@@ -44,7 +44,7 @@ try {
             else {
                 $items += Add-ProbeSource $definition '(SplineBasis\.Evaluate\(knots, scaledWeights, Degree, parameter,\s+side == EvaluationSide.Left, derivativeOrder, values\);)' "`$1`n        M1Probe.Count(1);"
             }
-            $items += Add-ProbeSource 'QuantumDynamix.Track/LongitudinalTrajectory.Distance.cs' '(?s)(QuadratureResult timeChange = work.Integrate\(.*?\n\s*\}\);)(.*?)(change = work.Integrate\(.*?\n\s*\}\);)' "`$1`n            M1Probe.Count(3, timeChange.Evaluations);`$2`$3`n                        M1Probe.Count(2, change.Evaluations);"
+            $items += Add-ProbeSource 'QuantumDynamix.Track/LongitudinalTrajectory.Distance.cs' '(?s)(\n            Accumulated elapsedTime = prefix.ElapsedTime.Add\(timeChange.Value\);)(.*?)(\n                    value = value.Add\(change.Value\);)' "`n            M1Probe.Count(3, timeChange.Evaluations);`$1`$2`n                    M1Probe.Count(2, change.Evaluations);`$3"
         }
         $probeFile = Join-Path $destination 'Probe.cs'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Probe.cs.txt') -Destination $probeFile

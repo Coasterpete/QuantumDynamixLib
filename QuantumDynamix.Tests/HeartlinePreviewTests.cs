@@ -80,6 +80,27 @@ public sealed class HeartlinePreviewTests
     }
 
     [TestMethod]
+    public void AnImplicitDistanceRegionEditResumesAtTheValidatedIncomingSeam()
+    {
+        var settings = Settings(work: 8_000_000);
+        var motion = Distance(0, 50, 20);
+        var regions = Enumerable.Range(0, 5).Select(i => Bump(10 * i, 10 * i + 10, 1)).ToArray();
+        var session = new HeartlinePreviewSession();
+        var prepared = session.Submit(new(0, Request(regions, motion), settings, new(0, 50), 20_000_000, true));
+        Assert.AreEqual(PreviewStop.Complete, prepared.Stop);
+
+        regions[3] = Bump(30, 40, 2);
+        var next = Request(regions, motion);
+        var result = session.Submit(new(1, next, settings, new(30, 40), 20_000_000, true));
+        Assert.AreEqual(PreviewStop.Complete, result.Stop);
+        Assert.AreEqual(30, result.ReusedThrough);
+        var full = HeartlineReconstructor.Reconstruct(next, settings);
+        Assert.AreEqual(full.Evaluate(30, EvaluationSide.Left), result.Evaluate(30, EvaluationSide.Left));
+        Assert.AreEqual(full.Evaluate(30, EvaluationSide.Right), result.Evaluate(30, EvaluationSide.Right));
+        Assert.AreEqual(full.Evaluate(39), result.Evaluate(39));
+    }
+
+    [TestMethod]
     public void TimeAuthoredEditUsesResolvedStationAndPropagatesThroughLaterRegions()
     {
         var motion = Time(Constant(ProfileDomain.Time, 0, 4, 0.2), 0, 16);

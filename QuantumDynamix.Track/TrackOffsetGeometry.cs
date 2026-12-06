@@ -23,22 +23,22 @@ internal static class TrackOffsetGeometry
         CurveJet3d heart = track.Heartline.Evaluate(parameter, side);
         ScalarJet bank = track.Banking.Evaluate(station, side);
         CurveFrame frame = track.Frames.Evaluate(parameter).Banked(bank.Value);
-        ScalarJet[] offsets = Functions(track.Offsets).Select(f => f.Evaluate(station, side)).ToArray();
-        ScalarJet[]? extra = additional is null ? null : Functions(additional).Select(f => f.Evaluate(station, side)).ToArray();
+        OffsetJets offsets = Sample(track.Offsets, station, side);
+        OffsetJets? extra = additional is null ? null : Sample(additional, station, side);
         int order = System.Math.Min(2, System.Math.Min(heart.DerivativeOrder - 1, bank.DerivativeOrder));
-        order = System.Math.Min(order, offsets.Min(j => j.DerivativeOrder));
-        if (extra is not null) { order = System.Math.Min(order, extra.Min(j => j.DerivativeOrder)); }
+        order = System.Math.Min(order, offsets.DerivativeOrder);
+        if (extra is OffsetJets more) { order = System.Math.Min(order, more.DerivativeOrder); }
         Vector3d Local(int derivative) => new(
-            offsets[0].Derivative(derivative) + (extra?[0].Derivative(derivative) ?? 0),
-            offsets[1].Derivative(derivative) + (extra?[1].Derivative(derivative) ?? 0),
-            offsets[2].Derivative(derivative) + (extra?[2].Derivative(derivative) ?? 0));
+            offsets.Forward.Derivative(derivative) + (extra?.Forward.Derivative(derivative) ?? 0),
+            offsets.Left.Derivative(derivative) + (extra?.Left.Derivative(derivative) ?? 0),
+            offsets.Up.Derivative(derivative) + (extra?.Up.Derivative(derivative) ?? 0));
         Vector3d displacement = frame.Transform(Local(0));
         Vector3d first = default;
         Vector3d second = default;
         Vector3d omega = default;
         if (order >= 1)
         {
-            CurveGeometrySample geometry = CurveGeometry.Evaluate(track.Heartline, parameter, side);
+            CurveGeometrySample geometry = CurveGeometry.Evaluate(heart);
             omega = Vector3d.Cross(geometry.Tangent, geometry.CurvatureVector) + geometry.Tangent * bank.FirstDerivative;
             Vector3d offsetRate = frame.Transform(Local(1));
             first = geometry.Tangent + Vector3d.Cross(omega, displacement) + offsetRate;
@@ -52,5 +52,14 @@ internal static class TrackOffsetGeometry
             }
         }
         return new(parameter, frame, new(heart.Position + displacement, first, second, default, System.Math.Max(0, order)), omega, displacement);
+    }
+
+    private static OffsetJets Sample(TrackOffsetProfile offsets, double station, EvaluationSide side) =>
+        new(offsets.Forward.Evaluate(station, side), offsets.Left.Evaluate(station, side), offsets.Up.Evaluate(station, side));
+
+    private readonly record struct OffsetJets(ScalarJet Forward, ScalarJet Left, ScalarJet Up)
+    {
+        internal int DerivativeOrder => System.Math.Min(Forward.DerivativeOrder,
+            System.Math.Min(Left.DerivativeOrder, Up.DerivativeOrder));
     }
 }

@@ -59,7 +59,7 @@ public sealed partial class RailGeometry
         return Surface(rail, sample, boundaryIndex, profileParameter, profileSide);
     }
 
-    private static RailSurfaceSample Surface(RailDefinition rail, RailSample sample, int boundaryIndex,
+    internal static RailSurfaceSample Surface(RailDefinition rail, RailSample sample, int boundaryIndex,
         double profileParameter, EvaluationSide profileSide)
     {
         var profile = rail.CrossSection.Boundaries[boundaryIndex].Evaluate(profileParameter, profileSide);

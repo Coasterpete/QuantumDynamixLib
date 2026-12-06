@@ -14,6 +14,7 @@ internal sealed class WorkStoppedException(WorkStop reason) : Exception
 internal sealed class PreviewWorkBudget(int limit, CancellationToken cancellation, Func<bool> isCurrent)
 {
     internal int Used { get; private set; }
+    internal int Remaining => limit - Used;
 
     internal void Charge(int count = 1)
     {

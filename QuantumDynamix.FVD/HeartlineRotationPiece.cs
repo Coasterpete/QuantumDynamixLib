@@ -3,6 +3,7 @@ using System.Buffers;
 using QuantumDynamix.Geometry;
 using QuantumDynamix.Math;
 using QuantumDynamix.Math.Numerics;
+using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.FVD;
 
@@ -68,6 +69,48 @@ internal readonly struct HeartlineRotationPiece
     internal (Vector3d Displacement, double Error) Displacement(double end, double tolerance, ReconstructionWork work)
     {
         if (end == Start) { return (Vector3d.Zero, 0); }
+        if (TrySharedPanel(end, tolerance / 3, work, out var firstPanel)) { return firstPanel; }
+        return AdaptiveDisplacement(end, tolerance, work);
+    }
+
+    private bool TrySharedPanel(double end, double tolerance, ReconstructionWork work,
+        out (Vector3d Displacement, double Error) result)
+    {
+        result = default;
+        const int count = GaussKronrod.PanelSize;
+        const int charge = 3 * count;
+        if (work.Preview is not { Remaining: >= charge } || work.Remaining < charge || !(tolerance > 0))
+        { return false; }
+        // This speculative sample has no callbacks. Near either budget limit, dispatch
+        // the original adaptive path so the exact stop site and partial work are retained.
+        work.Preview.Charge(0);
+        Span<double> stations = stackalloc double[count];
+        Span<double> samples = stackalloc double[charge];
+        GaussKronrod.PanelNodes(Start, end, stations);
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Vector3d tangent = Orientation(stations[i]).Rotate(Vector3d.UnitX);
+                samples[i] = Vector3d.Dot(Vector3d.UnitX, tangent);
+                samples[count + i] = Vector3d.Dot(Vector3d.UnitY, tangent);
+                samples[2 * count + i] = Vector3d.Dot(Vector3d.UnitZ, tangent);
+            }
+            Integral x = GaussKronrod.FirstPanel(Start, end, samples[..count]);
+            Integral y = GaussKronrod.FirstPanel(Start, end, samples.Slice(count, count));
+            Integral z = GaussKronrod.FirstPanel(Start, end, samples[(2 * count)..]);
+            if (x.EstimatedAbsoluteError > tolerance || y.EstimatedAbsoluteError > tolerance || z.EstimatedAbsoluteError > tolerance)
+            { return false; }
+            work.Charge(count: charge);
+            result = (new(x.Value, y.Value, z.Value), x.EstimatedAbsoluteError + y.EstimatedAbsoluteError + z.EstimatedAbsoluteError);
+            return true;
+        }
+        catch (Exception error) when (error is ArithmeticException or ArgumentOutOfRangeException)
+        { return false; }
+    }
+
+    private (Vector3d Displacement, double Error) AdaptiveDisplacement(double end, double tolerance, ReconstructionWork work)
+    {
         HeartlineRotationPiece piece = this;
         // All three components visit the same 15 nodes in the first panel, in the same order.
         // Their later adaptive subdivisions can differ and still evaluate the original integrand.

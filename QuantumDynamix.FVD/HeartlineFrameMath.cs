@@ -41,7 +41,7 @@ internal static class HeartlineFrameMath
         return (tangent, frame, roll);
     }
 
-    private static Quaterniond FromBasis(Matrix3x3d m)
+    internal static Quaterniond FromBasis(Matrix3x3d m)
     {
         double trace = m.M11 + m.M22 + m.M33;
         if (trace > 0)

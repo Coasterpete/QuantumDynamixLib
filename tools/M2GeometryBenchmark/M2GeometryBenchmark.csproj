@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TieredCompilation>false</TieredCompilation>
     <DefineConstants Condition="'$(Alpha2Api)' != 'false'">$(DefineConstants);ALPHA2_API</DefineConstants>
+    <DefineConstants Condition="'$(Alpha3Api)' == 'true'">$(DefineConstants);ALPHA3_API</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="QuantumDynamixLib" HintPath="$(SdkBinaries)/QuantumDynamixLib.dll" />

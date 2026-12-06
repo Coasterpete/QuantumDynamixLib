@@ -22,6 +22,7 @@ public sealed partial class LongitudinalTrajectory
     private sealed class DistanceSolution
     {
         private readonly ForwardPanel[] panels;
+        private readonly AffineAccelerationPrimitive?[]? primitives;
         private readonly DistancePrefix[] prefixes;
         private readonly double length;
         private readonly double squaredSpeedBudget;
@@ -36,6 +37,8 @@ public sealed partial class LongitudinalTrajectory
             DistanceTrajectorySettings settings, TrajectoryWork work)
         {
             this.panels = panels;
+            if (settings.UseAnalyticAccelerationPrimitives)
+            { primitives = Array.ConvertAll(panels, AffineAccelerationPrimitive.Prepare); }
             this.length = length;
             Settings = settings;
             InitialSpeed = initialSpeed;
@@ -64,7 +67,7 @@ public sealed partial class LongitudinalTrajectory
             prefixes = new DistancePrefix[panels.Length + 1];
             prefixes[0] = new(new(initialSquaredSpeed), initialError, default, 0, default);
             for (int i = 0; i < panels.Length; i++)
-            { prefixes[i + 1] = Advance(panels[i], panels[i].Panel.End, prefixes[i], work); }
+            { prefixes[i + 1] = Advance(panels[i], panels[i].Panel.End, prefixes[i], work, primitives?[i]); }
         }
 
         internal bool MeetsSpeedFloor(double minimumSpeed) =>
@@ -74,7 +77,7 @@ public sealed partial class LongitudinalTrajectory
         {
             if (index >= 0) { return prefixes[index]; }
             int lower = ~index - 1;
-            return Advance(panels[lower], coordinate, prefixes[lower], work);
+            return Advance(panels[lower], coordinate, prefixes[lower], work, primitives?[lower]);
         }
 
         internal void CheckAcceleration(double coordinate, int index, EvaluationSide side, double acceleration, TrajectoryWork work)
@@ -91,7 +94,8 @@ public sealed partial class LongitudinalTrajectory
             { ForwardSpeedValidation.CheckObserved(work, panel.Panel, range, coordinate, acceleration); }
         }
 
-        private DistancePrefix Advance(ForwardPanel forward, double end, DistancePrefix prefix, TrajectoryWork work)
+        private DistancePrefix Advance(ForwardPanel forward, double end, DistancePrefix prefix, TrajectoryWork work,
+            AffineAccelerationPrimitive? primitive)
         {
             TrajectoryPanel panel = forward.Panel;
             // Reject boundaries keep rounded quadrature nodes on the segment's inward limits.
@@ -111,12 +115,19 @@ public sealed partial class LongitudinalTrajectory
             }
 
             var (squaredSpeed, squaredSpeedError) = SquaredSpeedAt(end);
-            QuadratureResult timeChange = work.Integrate(panel, end, Settings.ElapsedTimeAbsoluteToleranceSeconds / 4 * fraction,
-                coordinate =>
+            double timeTolerance = Settings.ElapsedTimeAbsoluteToleranceSeconds / 4 * fraction;
+            if (primitive is AffineAccelerationPrimitive timePrimitive && timePrimitive.TryElapsedTime(end,
+                prefix.SquaredSpeed.Value, squaredSpeed.Value, timeTolerance, out QuadratureResult timeChange))
+            { work.Charge(panel.Start, end, panel.RegionIndex); }
+            else if (!zeroAcceleration || !work.TryIntegrateZeroAccelerationClock(panel, end, timeTolerance,
+                squaredSpeedTolerance, 1 / System.Math.Sqrt(squaredSpeed.Value), out timeChange))
+            {
+                timeChange = work.Integrate(panel, end, timeTolerance, coordinate =>
                 {
                     double value = coordinate == end ? squaredSpeed.Value : SquaredSpeedAt(coordinate).SquaredSpeed.Value;
                     return 1 / System.Math.Sqrt(value);
                 });
+            }
 
             Accumulated elapsedTime = prefix.ElapsedTime.Add(timeChange.Value);
             double timeFromSquaredSpeedError = errorAllowance / halfLower / System.Math.Sqrt(halfLower) / 2 * span;
@@ -147,7 +158,10 @@ public sealed partial class LongitudinalTrajectory
                 if (coordinate != panel.Start)
                 {
                     QuadratureResult change = default;
-                    if (zeroAcceleration) { work.ChargeZeroIntegral(panel, coordinate, squaredSpeedTolerance); }
+                    if (primitive is AffineAccelerationPrimitive speedPrimitive
+                        && speedPrimitive.TrySquaredSpeedChange(coordinate, squaredSpeedTolerance, out change))
+                    { work.Charge(panel.Start, coordinate, panel.RegionIndex); }
+                    else if (zeroAcceleration) { work.ChargeZeroIntegral(panel, coordinate, squaredSpeedTolerance); }
                     else
                     {
                         change = work.Integrate(panel, coordinate, squaredSpeedTolerance, station =>

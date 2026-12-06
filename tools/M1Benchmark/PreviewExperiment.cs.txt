@@ -25,13 +25,28 @@ public static class M1PreviewExperiment
         MinimumForwardSpeedMetresPerSecond = 1e-4, MaximumStepMetres = 1, MaximumWork = 8_000_000
     };
 
-    public static void Run(int repetitions)
+    public static void Run(int repetitions) => Run(repetitions, false);
+
+    public static void RunAnalytic(int repetitions) => Run(repetitions, true);
+
+    public static void RunPrepared(int repetitions)
+    {
+        Console.WriteLine("fixture,operation,run,ms,managed_bytes,work,reused_metres,stop,cover_start,cover_end");
+        var fixture = new Fixture(varied: true, analytic: false);
+        var cold = new HeartlinePreviewSession();
+        Measure("varied", "cold-session", 0, () => cold.Submit(new(0, fixture.Baseline, Settings, new(0, 100), WorkLimit, true)));
+        MeasurePreparedEdits("varied", fixture, repetitions);
+        using var process = Process.GetCurrentProcess();
+        Console.WriteLine($"# peak_working_set_bytes={process.PeakWorkingSet64}");
+    }
+
+    private static void Run(int repetitions, bool analytic)
     {
         Console.WriteLine("fixture,operation,run,ms,managed_bytes,work,reused_metres,stop,cover_start,cover_end");
         foreach (bool varied in new[] { false, true })
         {
             string label = varied ? "varied" : "low-curvature";
-            var fixture = new Fixture(varied);
+            var fixture = new Fixture(varied, analytic);
             for (int i = 0; i < System.Math.Min(repetitions, 8); i++)
             {
                 var cold = new HeartlinePreviewSession();
@@ -47,22 +62,7 @@ public static class M1PreviewExperiment
                 Measure(label, "warm-unchanged", i, () => ready.Submit(new(revision, fixture.Baseline, Settings, new(300, 400), WorkLimit, true)));
             }
 
-            foreach ((string operation, int region) in new[] { ("early", 0), ("middle", 3), ("late", 5) })
-            {
-                var session = Prepare(fixture);
-                var edit = new PreviewInterval(region * 100, (region + 1) * 100);
-                HeartlinePreviewResult? last = null;
-                HeartlineReconstructionRequest? latestRequest = null;
-                for (int i = 0; i < repetitions; i++)
-                {
-                    int revision = i + 1;
-                    var request = fixture.Edit(region, i);
-                    latestRequest = request;
-                    last = Measure(label, operation, i, () => session.Submit(new(revision, request, Settings, edit, WorkLimit, true)));
-                    if (last.Stop != PreviewStop.Complete) { throw new InvalidOperationException(last.Failure?.ToString()); }
-                }
-                Compare(label, operation, last!, HeartlineReconstructor.Reconstruct(latestRequest!, Settings));
-            }
+            MeasurePreparedEdits(label, fixture, repetitions);
 
             var rapid = Prepare(fixture);
             for (int i = 0; i < repetitions; i++)
@@ -93,6 +93,26 @@ public static class M1PreviewExperiment
         MeasureSeeds();
         using var process = Process.GetCurrentProcess();
         Console.WriteLine($"# peak_working_set_bytes={process.PeakWorkingSet64}");
+    }
+
+    private static void MeasurePreparedEdits(string label, Fixture fixture, int repetitions)
+    {
+        foreach ((string operation, int region) in new[] { ("early", 0), ("middle", 3), ("late", 5) })
+        {
+            var session = Prepare(fixture);
+            var edit = new PreviewInterval(region * 100, (region + 1) * 100);
+            HeartlinePreviewResult? last = null;
+            HeartlineReconstructionRequest? latestRequest = null;
+            for (int i = 0; i < repetitions; i++)
+            {
+                int revision = i + 1;
+                var request = fixture.Edit(region, i);
+                latestRequest = request;
+                last = Measure(label, operation, i, () => session.Submit(new(revision, request, Settings, edit, WorkLimit, true)));
+                if (last.Stop != PreviewStop.Complete) { throw new InvalidOperationException(last.Failure?.ToString()); }
+            }
+            Compare(label, operation, last!, HeartlineReconstructor.Reconstruct(latestRequest!, Settings));
+        }
     }
 
     private static HeartlinePreviewSession Prepare(Fixture fixture)
@@ -267,13 +287,13 @@ public static class M1PreviewExperiment
         private readonly LongitudinalTrajectory motion;
         private readonly ScalarTimeline? bank;
 
-        internal Fixture(bool varied)
+        internal Fixture(bool varied, bool analytic)
         {
             this.varied = varied;
             var acceleration = new ScalarTimeline(ProfileDomain.Distance, [FunctionSegment.Transition(0, Length, 0, 0)]);
             var region = new Region(ProfileDomain.Distance, 0, Length, new Dictionary<string, ScalarTimeline> { ["motion"] = acceleration });
             motion = new LongitudinalAccelerationProfile([new(region, "motion")], -1, [0, 0, 0, 0])
-                .IntegrateDistance(20, new(1e-9, 1e-9, 32, 100_000));
+                .IntegrateDistance(20, new(1e-9, 1e-9, 32, 100_000) { UseAnalyticAccelerationPrimitives = analytic });
             if (varied)
             {
                 bank = Timeline(0, Length, s => 0.15 * System.Math.Sin(2 * System.Math.PI * s / 100 + 0.2));

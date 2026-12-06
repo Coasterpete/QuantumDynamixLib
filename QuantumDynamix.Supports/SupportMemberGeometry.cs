@@ -9,6 +9,30 @@ namespace QuantumDynamix.Supports;
 /// <summary>Evaluates straight support members between authored rail datums and world foundation points.</summary>
 public static class SupportMemberGeometry
 {
+    /// <summary>Resolves a rail attachment and a foundation point placed relative to sampled terrain elevation.</summary>
+    /// <param name="geometry">Rail geometry in the same right-handed world coordinates as the terrain.</param>
+    /// <param name="railId">Case-sensitive rail ID.</param>
+    /// <param name="datumName">Case-sensitive section datum ID.</param>
+    /// <param name="heartlineStation">Heartline station in metres.</param>
+    /// <param name="worldX">Foundation's horizontal world X coordinate in metres.</param>
+    /// <param name="worldY">Foundation's horizontal world Y coordinate in metres.</param>
+    /// <param name="verticalOffsetMetres">Signed offset along world +Z from the sampled terrain point.</param>
+    /// <param name="terrainElevation">Caller-supplied single-valued world Z elevation in metres at a world X,Y.</param>
+    /// <param name="side">Side from which to evaluate the rail datum.</param>
+    /// <returns>The foundation and rail endpoints with member length and direction.</returns>
+    public static SupportMemberSample EvaluateFromTerrain(RailGeometry geometry, string railId, string datumName,
+        double heartlineStation, double worldX, double worldY, double verticalOffsetMetres,
+        Func<double, double, double> terrainElevation, EvaluationSide side = EvaluationSide.Automatic)
+    {
+        ArgumentNullException.ThrowIfNull(terrainElevation);
+        if (!double.IsFinite(worldX) || !double.IsFinite(worldY) || !double.IsFinite(verticalOffsetMetres))
+        {
+            throw new ArgumentException("Foundation horizontal coordinates and offset must be finite.");
+        }
+        double worldZ = terrainElevation(worldX, worldY) + verticalOffsetMetres;
+        return Evaluate(geometry, railId, datumName, heartlineStation, new(worldX, worldY, worldZ), side);
+    }
+
     /// <summary>Resolves a named rail section datum at the supplied heartline station and evaluates the member span.</summary>
     /// <param name="geometry">Rail geometry in the same world coordinates as the foundation point.</param>
     /// <param name="railId">Case-sensitive rail identifier.</param>

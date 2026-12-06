@@ -6,14 +6,22 @@ namespace QuantumDynamix.Mathematics;
 
 internal readonly record struct LinearEquation(double[] Row, double Target);
 internal readonly record struct LeastSquaresSolution(double[]? Values, bool Infeasible, int Rank, int ConstraintRank,
-    double Residual, double ConstraintResidual, string Message);
+    double Residual, double ConstraintResidual, string Message)
+{
+    internal double? ReducedReciprocalConditionEstimate { get; init; }
+}
 
 /// <summary>Equality constraints are eliminated with rank-revealing QR of C^T, then the reduced
 /// least-squares problem is solved by pivoted Householder QR. No normal equations are formed.</summary>
 internal static class ConstrainedLeastSquares
 {
     internal static LeastSquaresSolution Solve(double[,] matrix, double[] rhs, IReadOnlyList<LinearEquation> constraints,
-        IReadOnlyDictionary<int, double>? fixedValues = null, double tolerance = 1e-9)
+        IReadOnlyDictionary<int, double>? fixedValues = null, double tolerance = 1e-9) =>
+        Solve(matrix, rhs, constraints, fixedValues, tolerance, 1e-12, false, default);
+
+    internal static LeastSquaresSolution Solve(double[,] matrix, double[] rhs, IReadOnlyList<LinearEquation> constraints,
+        IReadOnlyDictionary<int, double>? fixedValues, double tolerance, double rankTolerance, bool estimateCondition,
+        CancellationToken cancellationToken)
     {
         int rows = matrix.GetLength(0);
         int count = matrix.GetLength(1);
@@ -24,6 +32,7 @@ internal static class ConstrainedLeastSquares
         var equations = new List<LinearEquation>();
         foreach (LinearEquation equation in constraints)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             double target = equation.Target;
             foreach (var locked in fixedValues) { target -= equation.Row[locked.Key] * locked.Value; }
             double[] row = free.Select(i => equation.Row[i]).ToArray();
@@ -42,7 +51,7 @@ internal static class ConstrainedLeastSquares
         int n = free.Length;
         double[,] transpose = new double[n, equations.Count];
         for (int j = 0; j < equations.Count; j++) { for (int i = 0; i < n; i++) { transpose[i, j] = equations[j].Row[i]; } }
-        var constraintQr = new PivotedQr(transpose);
+        var constraintQr = new PivotedQr(transpose, rankTolerance: rankTolerance, cancellationToken: cancellationToken);
         int rank = constraintQr.Rank;
         double[] y = new double[rank];
         for (int i = 0; i < rank; i++)
@@ -65,6 +74,7 @@ internal static class ConstrainedLeastSquares
         double[] reducedRhs = new double[rows];
         for (int row = 0; row < rows; row++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             double target = rhs[row];
             foreach (var locked in fixedValues) { target -= matrix[row, locked.Key] * locked.Value; }
             for (int i = 0; i < n; i++) { target -= matrix[row, free[i]] * particular[i]; }
@@ -74,7 +84,7 @@ internal static class ConstrainedLeastSquares
                 for (int i = 0; i < n; i++) { reduced[row, j] += matrix[row, free[i]] * constraintQr.Q[i, rank + j]; }
             }
         }
-        var qr = new PivotedQr(reduced, false);
+        var qr = new PivotedQr(reduced, false, rankTolerance, cancellationToken);
         if (qr.Rank != nullity) { return new(null, false, qr.Rank, rank, 0, 0, "The data and constraints do not determine a unique, numerically resolved fit."); }
         double[] solution = qr.Solve(reducedRhs);
         double[] values = new double[count];
@@ -101,7 +111,8 @@ internal static class ConstrainedLeastSquares
             for (int j = 0; j < count; j++) { value += matrix[i, j] * values[j]; }
             residuals[i] = value;
         }
-        return new(values, false, qr.Rank, rank, Norm(residuals), maximum, "Constrained least squares converged.");
+        return new(values, false, qr.Rank, rank, Norm(residuals), maximum, "Constrained least squares converged.")
+        { ReducedReciprocalConditionEstimate = estimateCondition ? qr.ReciprocalCondition(cancellationToken) : null };
     }
 
     internal static double[][]? SolveUnconstrained(double[,] matrix, double[][] rightHandSides)
@@ -136,14 +147,15 @@ internal static class ConstrainedLeastSquares
         return result;
     }
 
-    private sealed class PivotedQr
+    internal sealed class PivotedQr
     {
         internal double[,] R { get; }
         internal double[,] Q { get; }
         internal int[] Permutation { get; }
         internal int Rank { get; }
         private readonly List<double[]> reflectors = new();
-        internal PivotedQr(double[,] matrix, bool formOrthogonal = true)
+        internal PivotedQr(double[,] matrix, bool formOrthogonal = true, double rankTolerance = 1e-12,
+            CancellationToken cancellationToken = default)
         {
             int m = matrix.GetLength(0);
             int n = matrix.GetLength(1);
@@ -155,6 +167,7 @@ internal static class ConstrainedLeastSquares
             int rank = 0;
             for (int k = 0; k < System.Math.Min(m, n); k++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 int best = k;
                 double largest = -1;
                 for (int j = k; j < n; j++)
@@ -163,7 +176,7 @@ internal static class ConstrainedLeastSquares
                     if (norm > largest) { largest = norm; best = j; }
                 }
                 if (k == 0) { initial = largest; }
-                if (largest == 0 || largest <= 1e-12 * initial) { break; }
+                if (largest == 0 || largest <= rankTolerance * initial) { break; }
                 if (best != k)
                 {
                     for (int i = 0; i < m; i++) { (R[i, k], R[i, best]) = (R[i, best], R[i, k]); }
@@ -202,15 +215,28 @@ internal static class ConstrainedLeastSquares
                 for (int j = k; j < transformed.Length; j++) { dot += v[j - k] * transformed[j]; }
                 for (int j = k; j < transformed.Length; j++) { transformed[j] -= 2 * dot * v[j - k]; }
             }
-            double[] permuted = new double[n];
-            for (int i = n - 1; i >= 0; i--)
-            {
-                double value = transformed[i];
-                for (int j = i + 1; j < n; j++) { value -= R[i, j] * permuted[j]; }
-                permuted[i] = value / R[i, i];
-            }
+            double[] permuted = SolveUpper(transformed);
             double[] result = new double[n];
             for (int i = 0; i < n; i++) { result[Permutation[i]] = permuted[i]; }
+            return result;
+        }
+
+        internal double ReciprocalCondition(CancellationToken cancellationToken)
+        {
+            int n = R.GetLength(1);
+            return Rank < n ? 0 : LinearSolvers.ReciprocalCondition(n, (i, j) => i <= j ? R[i, j] : 0, SolveUpper, cancellationToken);
+        }
+
+        private double[] SolveUpper(double[] rhs)
+        {
+            int n = R.GetLength(1);
+            double[] result = new double[n];
+            for (int i = n - 1; i >= 0; i--)
+            {
+                double value = rhs[i];
+                for (int j = i + 1; j < n; j++) { value -= R[i, j] * result[j]; }
+                result[i] = value / R[i, i];
+            }
             return result;
         }
     }

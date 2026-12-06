@@ -14,6 +14,7 @@
                       QuantumDynamix.Splines/**/*.cs;
                       QuantumDynamix.Geometry/**/*.cs;
                       QuantumDynamix.Physics/**/*.cs;
+                      QuantumDynamix.Vehicles/**/*.cs;
                       QuantumDynamix.FVD/**/*.cs;
                       QuantumDynamix.Track/**/*.cs;
                       QuantumDynamix.Supports/**/*.cs;

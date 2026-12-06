@@ -51,6 +51,9 @@ public sealed class DistanceTrajectorySettings
     public int MaximumDepth { get; }
     /// <summary>Total work per build or per independent trajectory query, including nested evaluations and positivity checks.</summary>
     public int MaximumWork { get; }
+    /// <summary>Opts in to bounded analytic primitives for supported built-in constant and affine acceleration profiles.</summary>
+    /// <remarks>The default uses the established reference quadrature. Unsupported shapes and primitives whose rounding estimates exceed the local budget use the same reference path.</remarks>
+    public bool UseAnalyticAccelerationPrimitives { get; init; }
 }
 
 /// <summary>Estimated absolute integration and accumulation errors. These estimates are not certified error bounds.</summary>

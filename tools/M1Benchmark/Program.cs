@@ -17,9 +17,18 @@ if (args[0] == "gpu-input")
     GpuReference.Run(args[1]);
     return;
 }
+if (args[0] is "inverse-fvd" or "closure")
+{
+    InverseFvdBenchmark.Run(args[0], int.Parse(args[1], CultureInfo.InvariantCulture));
+    return;
+}
 bool timeAuthored = args[0] == "time";
 bool acceleratingDistance = args[0] == "accelerating";
 bool varyingDistance = args[0] == "varying";
+bool traceTrajectoryColdRun = (acceleratingDistance || varyingDistance) && args.Length > 2;
+bool useAnalyticDistance = traceTrajectoryColdRun && args[2] == "analytic";
+if (traceTrajectoryColdRun && args[2] is not ("analytic" or "reference"))
+{ throw new ArgumentException("Select analytic or reference for the distance acceleration benchmark."); }
 int runs = int.Parse(args[1], CultureInfo.InvariantCulture);
 var sdk = typeof(HeartlineReconstructor).Assembly;
 Type? probe = sdk.GetType("M1Probe");
@@ -27,7 +36,8 @@ using var process = Process.GetCurrentProcess();
 
 if (args[0] == "preview")
 {
-    sdk.GetType("M1PreviewExperiment", throwOnError: true)!.GetMethod("Run")!.Invoke(null, [runs]);
+    string method = args.Length > 2 && args[2] == "analytic" ? "RunAnalytic" : "Run";
+    sdk.GetType("M1PreviewExperiment", throwOnError: true)!.GetMethod(method)!.Invoke(null, [runs]);
     return;
 }
 Console.WriteLine("fixture,run,operation,ms,bytes,gen0,gen1,gen2,quadrature,basis,squared_speed,elapsed_time");
@@ -70,7 +80,8 @@ for (int run = 0; run <= runs; run++)
         -1, [0, 0, 0, 0]);
     var motion = Measure("trajectory-build", () => timeAuthored
         ? motionProfile.IntegrateTime(new(0, speed), new(1e-9, 1e-9, 32, 50_000))
-        : motionProfile.IntegrateDistance(speed, new(1e-9, 1e-9, 32, 100_000)), run);
+        : motionProfile.IntegrateDistance(speed, new(1e-9, 1e-9, 32, 100_000)
+        { UseAnalyticAccelerationPrimitives = useAnalyticDistance }), run);
     double checksum = Measure("trajectory-queries", () =>
     {
         double sum = 0;
@@ -186,7 +197,7 @@ T Measure<T>(string label, Func<T> action, int run)
     T result = action();
     double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
     bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
-    if (run > 0)
+    if (run > 0 || traceTrajectoryColdRun)
     {
         long[] data = (long[]?)probe?.GetMethod("Read")?.Invoke(null, null) ?? new long[13];
         Console.WriteLine($"{args[0]},{run},{label},{ms:F6},{bytes},{GC.CollectionCount(0) - gen0},{GC.CollectionCount(1) - gen1},{GC.CollectionCount(2) - gen2},{data[0]},{data[1]},{data[2]},{data[3]}");

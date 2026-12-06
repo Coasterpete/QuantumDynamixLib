@@ -118,6 +118,63 @@ public sealed class WheelRailContactTests
     }
 
     [TestMethod]
+    [DataRow(0.01, false)]
+    [DataRow(1.0, true)]
+    public void CoulombImpulseMatchesAnalyticFlatRailStickAndSlip(double speed, bool sliding)
+    {
+        const double coefficient = 0.5, step = 0.01, mass = 2, axleInertia = 3, radius = 0.2;
+        const double normal = 20 * step;
+        double effectiveInverseMass = 1 / mass + radius * radius / axleInertia;
+        double tangent = sliding ? -coefficient * normal : -speed / effectiveInverseMass;
+        var state = State(velocity: new(speed, 0, 0));
+        ContactStepResult result = ContactMultibodyIntegrator.StepWithFriction(SystemFor(), state, 0, step,
+            (_, _) => [new(new(0, 0, -20), default)], Controls, new(coefficient));
+
+        WheelRailContactImpulse impulse = result.ContactImpulses[0];
+        RigidBodyState accepted = result.State.Bodies[0];
+        Assert.AreEqual(normal, impulse.NormalImpulse, 1e-9);
+        Assert.AreEqual(tangent, impulse.WorldImpulse.X, 1e-8);
+        Assert.AreEqual(tangent / step, impulse.AverageForce.X, 1e-6);
+        Assert.AreEqual(speed + tangent / mass, accepted.LinearVelocity.X, 1e-8);
+        Assert.AreEqual(-radius * tangent / axleInertia, accepted.BodyAngularVelocity.Y, 1e-8);
+        double kinetic = 0.5 * (mass * accepted.LinearVelocity.X * accepted.LinearVelocity.X
+            + axleInertia * accepted.BodyAngularVelocity.Y * accepted.BodyAngularVelocity.Y);
+        Assert.IsTrue(kinetic < 0.5 * mass * speed * speed);
+    }
+
+    [TestMethod]
+    public void AxialSuspensionAppliesInternalWrenchAndReportsPowerAndEnergy()
+    {
+        var suspension = new AxialSuspension(Vector3d.UnitY, Vector3d.UnitY, 1, 10, 2, 0.5, 3);
+        var a = new RigidBodyState(RigidPose3d.Identity, default, default);
+        var b = new RigidBodyState(new(new(2, 0, 0), Quaterniond.Identity), Vector3d.UnitX, default);
+        AxialSuspensionSample sample = suspension.Evaluate(a, b);
+        Assert.AreEqual(2, sample.LengthMetres);
+        Assert.AreEqual(1, sample.ExtensionRateMetresPerSecond);
+        Assert.AreEqual(new RigidBodyLoads(new(12, 0, 0), new(0, 0, -12)), sample.LoadOnA);
+        Assert.AreEqual(new RigidBodyLoads(new(-12, 0, 0), new(0, 0, 12)), sample.LoadOnB);
+        Assert.AreEqual(5, sample.ElasticEnergyJoules);
+        Assert.AreEqual(2, sample.DissipatedPowerWatts);
+        Assert.ThrowsExactly<InvalidOperationException>(() => suspension.Evaluate(a, a));
+    }
+
+    [TestMethod]
+    public void RedundantStickingReactionsAreReportedEvenWithIndependentNormalRows()
+    {
+        var system = SystemFor([Wheel("front", offset: new(0.5, 0, 0)), Wheel("rear", offset: new(-0.5, 0, 0))]);
+        var state = State(velocity: new(0.01, 0, 0));
+        RigidBodyLoads[] loads = [new(new(0, 0, -20), default)];
+        ContactStepResult normal = ContactMultibodyIntegrator.Step(system, state, 0, 0.01, (_, _) => loads, Controls);
+        Assert.AreEqual(0.1, normal.ContactImpulses[0].NormalImpulse, 1e-9);
+        Assert.AreEqual(0.1, normal.ContactImpulses[1].NormalImpulse, 1e-9);
+
+        var error = Assert.ThrowsExactly<ContactSolveException>(() => ContactMultibodyIntegrator.StepWithFriction(
+            system, state, 0, 0.01, (_, _) => loads, Controls, new(0.5)));
+        Assert.AreEqual(ContactSolveFailure.IndeterminateReactions, error.Failure);
+        Assert.AreEqual(2, error.InvolvedPairs.Count);
+    }
+
+    [TestMethod]
     public void SeparationHasNoAttractionOrTangentialGuidance()
     {
         MultibodyState initial = State(velocity: new(1, 0.2, 0.5));

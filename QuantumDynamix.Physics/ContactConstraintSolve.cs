@@ -24,90 +24,100 @@ internal sealed class ContactConstraintSolve
     internal ContactConstraintSolve(MultibodySystem system, double[,] rows, int equalities, double[] lower,
         double[] free, ContactSolverSettings settings, double feasibilityTolerance, double dualTolerance,
         string stage, bool checkReactionRank = false, bool[]? angularRows = null,
-        double angularFeasibilityTolerance = 0, bool positionCorrection = false)
+        double angularFeasibilityTolerance = 0, bool positionCorrection = false, PreparedMatrix? prepared = null)
     {
         int count = rows.GetLength(0);
         int dimension = free.Length;
         bool mixed = angularRows is not null && angularRows.Any(value => value);
         if (mixed && !(angularFeasibilityTolerance > 0 && double.IsFinite(angularFeasibilityTolerance)))
         { throw new ArgumentOutOfRangeException(nameof(angularFeasibilityTolerance)); }
-        double[,] response = new double[dimension, count];
-        for (int body = 0; body < system.Bodies.Count; body++)
-        {
-            for (int row = 0; row < count; row++)
-            {
-                Vector3d linear = GetRow(rows, row, 6 * body) / system.Bodies[body].Mass;
-                Vector3d angular = system.Bodies[body].SolveBodyInertia(GetRow(rows, row, 6 * body + 3));
-                PutColumn(response, 6 * body, row, linear);
-                PutColumn(response, 6 * body + 3, row, angular);
-            }
-        }
-        double[,] w = new double[count, count];
-        for (int i = 0; i < count; i++)
-        {
-            for (int j = 0; j <= i; j++)
-            {
-                double value = 0;
-                for (int k = 0; k < dimension; k++) { value += rows[i, k] * response[k, j]; }
-                w[i, j] = value;
-                w[j, i] = value;
-            }
-        }
-        double[] offset = ConstrainedLinearAlgebra.Multiply(rows, free);
+        (double[,] response, double[,] w) = prepared is null ? EffectiveMass(system, rows) : prepared.Matrices;
+        double[] offset = prepared?.Offset ?? new double[count];
+        ConstrainedLinearAlgebra.Multiply(rows, free, offset);
         for (int i = 0; i < count; i++) { offset[i] -= lower[i]; }
-        double[] p = new double[count];
-        var active = new SortedSet<int>();
+        double[] p;
         double linearError = 0;
         double minimumPivot = 1;
         int iteration = 0;
-        while (true)
+        int[]? warm = prepared?.PreviousActiveRows;
+        if (warm is not null)
         {
-            if (++iteration > settings.MaximumActiveSetIterations)
-            { throw new ContactSolveException(ContactSolveFailure.ActiveSetLimit, stage, "Active-set budget exhausted.", iterations: iteration - 1); }
-            int[] selected = Enumerable.Range(0, equalities).Concat(active).ToArray();
-            double[] candidate = Solve(selected);
-            int blocker = -1;
-            double fraction = 1;
-            foreach (int row in active)
+            // Only accept the previous working set if it resolves this RHS with
+            // nonnegative impulses and every inactive normal row feasible.
+            try
             {
-                if (candidate[row] < 0)
+                double[] trial = Solve(warm, prepared!.WarmImpulses);
+                if (CanReuse(warm, trial))
                 {
-                    double amount = p[row] / (p[row] - candidate[row]);
-                    if (amount < fraction || amount == fraction && (blocker < 0 || row < blocker))
-                    { fraction = amount; blocker = row; }
+                    iteration = 1;
                 }
             }
-            if (blocker >= 0)
-            {
-                for (int i = 0; i < count; i++) { p[i] += fraction * (candidate[i] - p[i]); }
-                p[blocker] = 0;
-                active.Remove(blocker);
-                continue;
-            }
-            p = candidate;
-            double[] slack = ConstrainedLinearAlgebra.Multiply(w, p);
-            int entering = -1;
-            double violation = feasibilityTolerance;
-            for (int i = equalities; i < count; i++)
-            {
-                slack[i] += offset[i];
-                if (!active.Contains(i) && -slack[i] > violation)
-                { entering = i; violation = -slack[i]; }
-            }
-            if (entering >= 0) { active.Add(entering); continue; }
-            break;
+            catch (ContactSolveException error) when (error.Failure == ContactSolveFailure.LinearSolve) { }
+            catch (ArithmeticException) { }
+            if (iteration == 0) { linearError = 0; minimumPivot = 1; }
         }
-        double[] change = ConstrainedLinearAlgebra.Multiply(response, p);
-        double[] values = new double[dimension];
+        if (iteration == 0)
+        {
+            p = new double[count];
+            var active = new SortedSet<int>();
+            while (true)
+            {
+                if (++iteration > settings.MaximumActiveSetIterations)
+                { throw new ContactSolveException(ContactSolveFailure.ActiveSetLimit, stage, "Active-set budget exhausted.", iterations: iteration - 1); }
+                int[] selected = Enumerable.Range(0, equalities).Concat(active).ToArray();
+                double[] candidate = Solve(selected);
+                int blocker = -1;
+                double fraction = 1;
+                foreach (int row in active)
+                {
+                    if (candidate[row] < 0)
+                    {
+                        double amount = p[row] / (p[row] - candidate[row]);
+                        if (amount < fraction || amount == fraction && (blocker < 0 || row < blocker))
+                        { fraction = amount; blocker = row; }
+                    }
+                }
+                if (blocker >= 0)
+                {
+                    for (int i = 0; i < count; i++) { p[i] += fraction * (candidate[i] - p[i]); }
+                    p[blocker] = 0;
+                    active.Remove(blocker);
+                    continue;
+                }
+                p = candidate;
+                double[] slack = ConstrainedLinearAlgebra.Multiply(w, p);
+                int entering = -1;
+                double violation = feasibilityTolerance;
+                for (int i = equalities; i < count; i++)
+                {
+                    slack[i] += offset[i];
+                    if (!active.Contains(i) && -slack[i] > violation)
+                    { entering = i; violation = -slack[i]; }
+                }
+                if (entering >= 0) { active.Add(entering); continue; }
+                warm = selected;
+                break;
+            }
+        }
+        else { p = prepared!.WarmImpulses; }
+        double[] change = prepared?.Change ?? new double[dimension];
+        ConstrainedLinearAlgebra.Multiply(response, p, change);
+        double[] values = prepared?.Values ?? new double[dimension];
         for (int i = 0; i < dimension; i++) { values[i] = free[i] + change[i]; }
-        double[] errors = ConstrainedLinearAlgebra.Multiply(rows, values);
+        double[] errors = prepared?.Errors ?? new double[count];
+        ConstrainedLinearAlgebra.Multiply(rows, values, errors);
         double feasibility = 0;
         double angularFeasibility = 0;
         double scaledFeasibility = 0;
         double negative = 0;
         double scaledNegative = 0;
         double complementarity = 0;
-        var tight = new List<int>(Enumerable.Range(0, equalities));
+        int[] tight = checkReactionRank ? prepared?.Tight ?? new int[count] : [];
+        int tightCount = equalities;
+        if (checkReactionRank)
+        {
+            for (int i = 0; i < equalities; i++) { tight[i] = i; }
+        }
         // Couple multipliers and angular residuals have different units. Never include them
         // in the force-impulse/normal-speed scales used for contact complementarity.
         double pScale = positionCorrection ? 0 : dualTolerance;
@@ -133,7 +143,8 @@ internal sealed class ContactConstraintSolve
                 complementarity = System.Math.Max(complementarity, System.Math.Abs((p[i] / pScale) * (errors[i] / vScale)));
                 if (p[i] > DualTolerance(i) && System.Math.Abs(errors[i]) > feasibilityTolerance)
                 { throw new ContactSolveException(ContactSolveFailure.LinearSolve, stage, "Active contact fails complementarity feasibility (stage units).", residual: errors[i]); }
-                if (System.Math.Abs(errors[i]) <= feasibilityTolerance) { tight.Add(i); }
+                if (checkReactionRank && System.Math.Abs(errors[i]) <= feasibilityTolerance)
+                { tight[tightCount++] = i; }
             }
         }
         if (scaledFeasibility > 1 || scaledNegative > 1)
@@ -144,7 +155,7 @@ internal sealed class ContactConstraintSolve
         }
         // A conservative rank policy: every tight potential support must be independently resolved.
         // Do not publish an arbitrary basis-dependent distribution among redundant rigid contacts.
-        if (checkReactionRank) { Factor(tight.ToArray()); }
+        if (checkReactionRank) { Factor(tight.AsSpan(0, tightCount)); }
         double momentumError = 0;
         for (int body = 0; body < system.Bodies.Count; body++)
         {
@@ -157,15 +168,28 @@ internal sealed class ContactConstraintSolve
                 + ConstraintAssembly.Get(free, 6 * body).Length);
             double angularScale = (system.Bodies[body].BodyInertia * ConstraintAssembly.Get(values, 6 * body + 3)).Length
                 + (system.Bodies[body].BodyInertia * ConstraintAssembly.Get(free, 6 * body + 3)).Length;
-            for (int row = 0; row < count; row++)
+            if (prepared is null)
             {
-                expectedLinear += GetRow(rows, row, 6 * body) * p[row];
-                expectedAngular += GetRow(rows, row, 6 * body + 3) * p[row];
-                linearScale += (GetRow(rows, row, 6 * body) * p[row]).Length;
-                angularScale += (GetRow(rows, row, 6 * body + 3) * p[row]).Length;
+                for (int row = 0; row < count; row++)
+                { Accumulate(row, GetRow(rows, row, 6 * body), GetRow(rows, row, 6 * body + 3)); }
+            }
+            else
+            {
+                foreach (BodyRow row in prepared.BodyRows[body])
+                { Accumulate(row.Index, row.Linear, row.Angular); }
             }
             momentumError = System.Math.Max(momentumError, RelativeError(linear, expectedLinear, linearScale));
             momentumError = System.Math.Max(momentumError, RelativeError(angular, expectedAngular, angularScale));
+
+            void Accumulate(int row, Vector3d linearRow, Vector3d angularRow)
+            {
+                Vector3d linearImpulse = linearRow * p[row];
+                Vector3d angularImpulse = angularRow * p[row];
+                expectedLinear += linearImpulse;
+                expectedAngular += angularImpulse;
+                linearScale += linearImpulse.Length;
+                angularScale += angularImpulse.Length;
+            }
         }
         if (momentumError > settings.Joints.LinearSolveTolerance)
         { throw new ContactSolveException(ContactSolveFailure.LinearSolve, stage, "Velocity increments fail relative impulse/momentum balance.", residual: momentumError); }
@@ -180,6 +204,25 @@ internal sealed class ContactConstraintSolve
         LinearError = linearError;
         MomentumError = momentumError;
         MinimumPivot = minimumPivot;
+        if (prepared is not null) { prepared.PreviousActiveRows = warm; }
+
+        bool CanReuse(int[] indices, double[] trial)
+        {
+            for (int i = equalities; i < indices.Length; i++)
+            {
+                if (trial[indices[i]] < 0) { return false; }
+            }
+            double[] trialSlack = prepared!.TrialSlack;
+            ConstrainedLinearAlgebra.Multiply(w, trial, trialSlack);
+            for (int i = equalities; i < count; i++)
+            {
+                double residual = trialSlack[i] + offset[i];
+                bool selected = Array.BinarySearch(indices, i) >= 0;
+                if (selected ? System.Math.Abs(residual) > feasibilityTolerance : residual < -feasibilityTolerance)
+                { return false; }
+            }
+            return true;
+        }
 
         bool IsAngular(int row) => row < equalities && angularRows is not null && angularRows[row];
         double RowTolerance(int row) => IsAngular(row) ? angularFeasibilityTolerance : feasibilityTolerance;
@@ -193,37 +236,130 @@ internal sealed class ContactConstraintSolve
             return tolerance;
         }
 
-        ConstraintCholesky Factor(int[] indices)
+        ConstraintCholesky Factor(ReadOnlySpan<int> indices)
         {
-            double[,] matrix = new double[indices.Length, indices.Length];
-            for (int i = 0; i < indices.Length; i++)
-            { for (int j = 0; j < indices.Length; j++) { matrix[i, j] = w[indices[i], indices[j]]; } }
             try
             {
-                var factor = new ConstraintCholesky(matrix, settings.Joints, stage);
+                ConstraintCholesky factor = prepared?.Factor(indices) ?? FactorSubset(w, indices, settings.Joints, stage);
                 minimumPivot = System.Math.Min(minimumPivot, factor.MinimumPivot);
                 return factor;
             }
             catch (ConstrainedSolveException error)
             {
                 throw new ContactSolveException(ContactSolveFailure.IndeterminateReactions, stage,
-                    $"Required/tight rows [{string.Join(",", indices)}] are dependent or numerically unresolved; no load distribution or compliance was added.",
+                    $"Required/tight rows [{string.Join(",", indices.ToArray())}] are dependent or numerically unresolved; no load distribution or compliance was added.",
                     iterations: iteration, residual: error.Residual, inner: error);
             }
         }
 
-        double[] Solve(int[] indices)
+        double[] Solve(int[] indices, double[]? borrowed = null)
         {
             ConstraintCholesky factor = Factor(indices);
-            double[] rhs = indices.Select(i => -offset[i]).ToArray();
-            double[] solution;
-            try { solution = factor.Solve(rhs, out double error); linearError = System.Math.Max(linearError, error); }
+            int n = indices.Length;
+            Span<double> rhs = (prepared?.RightHandSide ?? new double[n]).AsSpan(0, n);
+            Span<double> solution = (prepared?.Solution ?? new double[n]).AsSpan(0, n);
+            Span<double> scaledRhs = (prepared?.ScaledRightHandSide ?? new double[n]).AsSpan(0, n);
+            for (int i = 0; i < n; i++) { rhs[i] = -offset[indices[i]]; }
+            try { factor.Solve(rhs, solution, scaledRhs, out double error); linearError = System.Math.Max(linearError, error); }
             catch (ConstrainedSolveException error)
             { throw new ContactSolveException(ContactSolveFailure.LinearSolve, stage, "Scaled linear solve failed.", iterations: iteration, residual: error.Residual, inner: error); }
-            double[] result = new double[count];
-            for (int i = 0; i < indices.Length; i++) { result[indices[i]] = solution[i]; }
+            double[] result = borrowed ?? new double[count];
+            if (borrowed is not null) { Array.Clear(result); }
+            for (int i = 0; i < n; i++) { result[indices[i]] = solution[i]; }
             return result;
         }
+    }
+
+    // The Coulomb iteration varies the trial velocity only. Its geometry, inertia, row order
+    // and pivot settings are fixed for this physical impulse step.
+    internal sealed class PreparedMatrix(MultibodySystem system, double[,] rows, int equalities,
+        ConstrainedSolverSettings settings, string stage)
+    {
+        private const int MaximumCachedSubsets = 32;
+        private readonly Dictionary<ulong, ConstraintCholesky>? factors =
+            rows.GetLength(0) - equalities <= 64 ? new() : null;
+
+        internal (double[,] Response, double[,] Matrix) Matrices { get; } = EffectiveMass(system, rows);
+        internal BodyRow[][] BodyRows { get; } = PrepareBodyRows(rows, system.Bodies.Count);
+        internal int[]? PreviousActiveRows { get; set; }
+        internal double[] Offset { get; } = new double[rows.GetLength(0)];
+        internal double[] Errors { get; } = new double[rows.GetLength(0)];
+        internal double[] TrialSlack { get; } = new double[rows.GetLength(0)];
+        internal double[] WarmImpulses { get; } = new double[rows.GetLength(0)];
+        internal double[] RightHandSide { get; } = new double[rows.GetLength(0)];
+        internal double[] ScaledRightHandSide { get; } = new double[rows.GetLength(0)];
+        internal double[] Solution { get; } = new double[rows.GetLength(0)];
+        internal int[] Tight { get; } = new int[rows.GetLength(0)];
+        internal double[] Change { get; } = new double[rows.GetLength(1)];
+        internal double[] Values { get; } = new double[rows.GetLength(1)];
+
+        internal ConstraintCholesky Factor(ReadOnlySpan<int> indices)
+        {
+            if (factors is null) { return FactorSubset(Matrices.Matrix, indices, settings, stage); }
+            ulong mask = 0;
+            for (int i = equalities; i < indices.Length; i++) { mask |= 1UL << (indices[i] - equalities); }
+            if (factors.TryGetValue(mask, out ConstraintCholesky? factor)) { return factor; }
+            factor = FactorSubset(Matrices.Matrix, indices, settings, stage);
+            if (factors.Count < MaximumCachedSubsets) { factors.Add(mask, factor); }
+            return factor;
+        }
+    }
+
+    internal readonly record struct BodyRow(int Index, Vector3d Linear, Vector3d Angular);
+
+    private static BodyRow[][] PrepareBodyRows(double[,] rows, int bodyCount)
+    {
+        var byBody = new BodyRow[bodyCount][];
+        for (int body = 0; body < bodyCount; body++)
+        {
+            var active = new List<BodyRow>();
+            for (int row = 0; row < rows.GetLength(0); row++)
+            {
+                Vector3d linear = GetRow(rows, row, 6 * body);
+                Vector3d angular = GetRow(rows, row, 6 * body + 3);
+                if (linear != Vector3d.Zero || angular != Vector3d.Zero) { active.Add(new(row, linear, angular)); }
+            }
+            byBody[body] = active.ToArray();
+        }
+        return byBody;
+    }
+
+    private static ConstraintCholesky FactorSubset(double[,] effectiveMass, ReadOnlySpan<int> indices,
+        ConstrainedSolverSettings settings, string stage)
+    {
+        double[,] matrix = new double[indices.Length, indices.Length];
+        for (int i = 0; i < indices.Length; i++)
+        { for (int j = 0; j < indices.Length; j++) { matrix[i, j] = effectiveMass[indices[i], indices[j]]; } }
+        return new(matrix, settings, stage);
+    }
+
+    internal static (double[,] Response, double[,] Matrix) EffectiveMass(MultibodySystem system, double[,] rows)
+    {
+        int count = rows.GetLength(0);
+        int dimension = rows.GetLength(1);
+        var response = new double[dimension, count];
+        for (int body = 0; body < system.Bodies.Count; body++)
+        {
+            for (int row = 0; row < count; row++)
+            {
+                Vector3d linear = GetRow(rows, row, 6 * body) / system.Bodies[body].Mass;
+                Vector3d angular = system.Bodies[body].SolveBodyInertia(GetRow(rows, row, 6 * body + 3));
+                PutColumn(response, 6 * body, row, linear);
+                PutColumn(response, 6 * body + 3, row, angular);
+            }
+        }
+        var matrix = new double[count, count];
+        for (int i = 0; i < count; i++)
+        {
+            for (int j = 0; j <= i; j++)
+            {
+                double value = 0;
+                for (int k = 0; k < dimension; k++) { value += rows[i, k] * response[k, j]; }
+                matrix[i, j] = value;
+                matrix[j, i] = value;
+            }
+        }
+        return (response, matrix);
     }
 
     private static double RelativeError(Vector3d actual, Vector3d expected, double scale)

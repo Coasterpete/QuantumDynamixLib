@@ -211,7 +211,7 @@ internal sealed class HeartlinePreviewSession
             : ReferenceEquals(preferred.Owner, checkpointOwner) ? CheckpointRejection.MissingHistory : CheckpointRejection.ForeignSession;
         if (previous is null || previous.Checkpoints.Length == 0) { return null; }
 
-        double changed = FirstChangedStation(previous, submission, inputs, work);
+        double changed = FirstChangedStation(previous, submission, inputs, work, out bool distanceRegionBoundary);
         int preferredIndex = preferred is null ? -1 : Array.IndexOf(previous.Checkpoints, preferred);
         if (preferredIndex >= 0 && previous.Checkpoints[preferredIndex].State.Station >= changed)
         { rejection = CheckpointRejection.BeyondUnchangedPrefix; }
@@ -221,26 +221,36 @@ internal sealed class HeartlinePreviewSession
             work.Charge();
             HeartlineCheckpoint candidate = previous.Checkpoints[i];
             if (preferredIndex >= 0 && rejection == CheckpointRejection.MissingHistory && i > preferredIndex) { continue; }
-            if (candidate.State.Station >= changed)
+            // For an implicit resume at an unchanged distance-region seam, the accepted
+            // incoming piece belongs entirely to the unchanged side. Refresh its outgoing
+            // target, rather than integrating the previous region a second time.
+            bool resumeAtSeam = preferred is null && distanceRegionBoundary && candidate.State.Station == changed;
+            if (candidate.State.Station >= changed && !resumeAtSeam)
             {
                 if (rejection == CheckpointRejection.None) { rejection = CheckpointRejection.BeyondUnchangedPrefix; }
                 continue;
             }
-            if (!Valid(candidate, previous, submission, inputs, work))
+            if (!Valid(candidate, previous, submission, inputs, work, resumeAtSeam, out var outgoing))
             {
                 rejection = CheckpointRejection.InvalidState;
                 continue;
             }
             if (ReferenceEquals(candidate, preferred)) { rejection = CheckpointRejection.None; }
             accepted.AddRange(previous.Checkpoints.AsSpan(0, i + 1));
+            if (resumeAtSeam)
+            {
+                candidate = new(candidate.Owner, candidate.State, candidate.Origin, candidate.Incoming, outgoing);
+                accepted[^1] = candidate;
+            }
             return candidate;
         }
         return null;
     }
 
     private static bool Valid(HeartlineCheckpoint checkpoint, Cache previous, HeartlinePreviewRequest submission,
-        HeartlineReconstructionInputs inputs, ReconstructionWork work)
+        HeartlineReconstructionInputs inputs, ReconstructionWork work, bool refreshOutgoing, out ReconstructionTarget? outgoing)
     {
+        outgoing = null;
         CheckpointState s = checkpoint.State;
         HeartlineReconstructionSettings settings = submission.Settings;
         ReadOnlySpan<HeartlineIntegratedPiece> pieces = previous.Source.Pieces;
@@ -260,17 +270,18 @@ internal sealed class HeartlinePreviewSession
         if (end.Rotation.End != s.Station || end.EndOffset != s.Offset || end.Rotation.EndRotation != s.Rotation)
         { return false; }
         ReconstructionTarget incoming = inputs.Target(s.Station, EvaluationSide.Left, work);
-        ReconstructionTarget? outgoing = s.Station < inputs.Motion.Length
+        outgoing = s.Station < inputs.Motion.Length
             ? inputs.Target(s.Station, EvaluationSide.Right, work) : null;
-        return incoming == checkpoint.Incoming && outgoing == checkpoint.Outgoing
+        return incoming == checkpoint.Incoming && (refreshOutgoing || outgoing == checkpoint.Outgoing)
             && Within(settings.MinimumForwardSpeedMetresPerSecond, incoming.Motion.HeartlineVelocityMetresPerSecond);
 
         static bool Within(double value, double limit) => double.IsFinite(value) && value >= 0 && value <= limit;
     }
 
     private static double FirstChangedStation(Cache previous, HeartlinePreviewRequest current,
-        HeartlineReconstructionInputs inputs, ReconstructionWork work)
+        HeartlineReconstructionInputs inputs, ReconstructionWork work, out bool distanceRegionBoundary)
     {
+        distanceRegionBoundary = false;
         HeartlineReconstructionRequest old = previous.Request.Reconstruction;
         HeartlineReconstructionRequest next = current.Reconstruction;
         if (!SameSettings(previous.Request.Settings, current.Settings)
@@ -292,8 +303,12 @@ internal sealed class HeartlinePreviewSession
                 && ReferenceEquals(a.Channels[old.LateralChannelId], b.Channels[next.LateralChannelId])
                 && ReferenceEquals(a.Channels[old.VerticalChannelId], b.Channels[next.VerticalChannelId]))
             { continue; }
-            changed = System.Math.Min(inputs.StationAtTransverseBoundary(b.Start),
-                previous.Inputs.StationAtTransverseBoundary(a.Start));
+            double nextStation = inputs.StationAtTransverseBoundary(b.Start);
+            double previousStation = previous.Inputs.StationAtTransverseBoundary(a.Start);
+            changed = System.Math.Min(nextStation, previousStation);
+            distanceRegionBoundary = inputs.TransverseDomain == ProfileDomain.Distance && i > 0
+                && Same(a.Start, b.Start) && Same(nextStation, previousStation)
+                && ReferenceEquals(old.Banking, next.Banking) && old.Regions.Count == next.Regions.Count;
             break;
         }
         if (old.Regions.Count != next.Regions.Count)
@@ -313,7 +328,10 @@ internal sealed class HeartlinePreviewSession
             double a = previous.Inputs.Boundaries[i], b = inputs.Boundaries[i];
             if (a >= changed || b >= changed) { break; }
             if (a != b || !inputs.HasMatchingBoundary(previous.Inputs, a))
-            { return System.Math.Min(a, b); }
+            {
+                distanceRegionBoundary = false;
+                return System.Math.Min(a, b);
+            }
         }
         return changed;
     }

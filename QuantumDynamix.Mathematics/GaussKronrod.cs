@@ -14,6 +14,7 @@ internal sealed class KernelConvergenceException(string message, int iterations,
 /// <summary>Adaptive embedded 7/15 Gaussian-Kronrod quadrature; error estimates are not certified bounds.</summary>
 internal static class GaussKronrod
 {
+    internal const int PanelSize = 15;
     // Mathematical Gauss-Kronrod abscissae and weights on [-1,1].
     private static readonly double[] Nodes = { 0.9914553711208126, 0.9491079123427585, 0.8648644233597691,
         0.7415311855993944, 0.5860872354676911, 0.4058451513773972, 0.2077849550078985, 0 };
@@ -31,6 +32,55 @@ internal static class GaussKronrod
             yield return (center - half * Nodes[i], half * Kronrod[i]);
             yield return (center + half * Nodes[i], half * Kronrod[i]);
         }
+    }
+
+    // These are the exact evaluation sites and ordering of Rule below. Callers can
+    // share sampled values when several scalar integrals have the same first panel.
+    internal static void PanelNodes(double a, double b, Span<double> nodes)
+    {
+        double half = (b - a) / 2;
+        double center = a + half;
+        nodes[0] = center;
+        for (int j = 0; j < 7; j++)
+        {
+            nodes[2 * j + 1] = center - half * Nodes[j];
+            nodes[2 * j + 2] = center + half * Nodes[j];
+        }
+    }
+
+    internal static Integral FirstPanel(double a, double b, ReadOnlySpan<double> samples)
+    {
+        (double value, double error) = PanelEstimate(samples, (b - a) / 2);
+        return new(value, error, PanelSize, 1);
+    }
+
+    private static (double Value, double Error) PanelEstimate(ReadOnlySpan<double> samples, double half)
+    {
+        double centerValue = samples[0];
+        double k = Kronrod[7] * centerValue;
+        double g = Gauss[3] * centerValue;
+        double absolute = Kronrod[7] * System.Math.Abs(centerValue);
+        for (int j = 0; j < 7; j++)
+        {
+            double low = samples[2 * j + 1], high = samples[2 * j + 2];
+            double sum = low + high;
+            k += Kronrod[j] * sum;
+            absolute += Kronrod[j] * (System.Math.Abs(low) + System.Math.Abs(high));
+            if (j % 2 == 1) { g += Gauss[(j - 1) / 2] * sum; }
+        }
+        double mean = k / 2;
+        double asc = Kronrod[7] * System.Math.Abs(centerValue - mean);
+        for (int j = 0; j < 7; j++)
+        {
+            asc += Kronrod[j] * (System.Math.Abs(samples[2 * j + 1] - mean) + System.Math.Abs(samples[2 * j + 2] - mean));
+        }
+        double estimate = System.Math.Abs((k - g) * half);
+        asc *= half;
+        if (asc > 0 && estimate > 0) { estimate = asc * System.Math.Min(1, System.Math.Pow(200 * estimate / asc, 1.5)); }
+        estimate = System.Math.Max(estimate, 50 * 2.2204460492503131e-16 * absolute * half);
+        double value = k * half;
+        if (!double.IsFinite(value) || !double.IsFinite(estimate)) { throw new ArithmeticException("Quadrature arithmetic exceeds finite range."); }
+        return (value, estimate);
     }
 
     internal static Integral Integrate(Func<double, double> function, double minimum, double maximum,
@@ -86,32 +136,17 @@ internal static class GaussKronrod
 
         Interval Rule(double a, double b, int depth)
         {
+            Span<double> samples = stackalloc double[PanelSize];
             double half = (b - a) / 2;
             double center = a + half;
-            double centerValue = Value(center);
-            double k = Kronrod[7] * centerValue;
-            double g = Gauss[3] * centerValue;
-            double absolute = Kronrod[7] * System.Math.Abs(centerValue);
-            Span<double> lows = stackalloc double[7];
-            Span<double> highs = stackalloc double[7];
+            samples[0] = Value(center);
             for (int j = 0; j < 7; j++)
             {
-                lows[j] = Value(center - half * Nodes[j]);
-                highs[j] = Value(center + half * Nodes[j]);
-                double sum = lows[j] + highs[j];
-                k += Kronrod[j] * sum;
-                absolute += Kronrod[j] * (System.Math.Abs(lows[j]) + System.Math.Abs(highs[j]));
-                if (j % 2 == 1) { g += Gauss[(j - 1) / 2] * sum; }
+                samples[2 * j + 1] = Value(center - half * Nodes[j]);
+                samples[2 * j + 2] = Value(center + half * Nodes[j]);
             }
-            double mean = k / 2;
-            double asc = Kronrod[7] * System.Math.Abs(centerValue - mean);
-            for (int j = 0; j < 7; j++) { asc += Kronrod[j] * (System.Math.Abs(lows[j] - mean) + System.Math.Abs(highs[j] - mean)); }
-            double estimate = System.Math.Abs((k - g) * half);
-            asc *= half;
-            if (asc > 0 && estimate > 0) { estimate = asc * System.Math.Min(1, System.Math.Pow(200 * estimate / asc, 1.5)); }
-            estimate = System.Math.Max(estimate, 50 * 2.2204460492503131e-16 * absolute * half);
-            if (!double.IsFinite(k * half) || !double.IsFinite(estimate)) { throw new ArithmeticException("Quadrature arithmetic exceeds finite range."); }
-            return new(a, b, k * half, estimate, depth);
+            (double value, double error) = PanelEstimate(samples, half);
+            return new(a, b, value, error, depth);
         }
         double Value(double x)
         {

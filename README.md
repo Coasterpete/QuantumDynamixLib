@@ -11,13 +11,13 @@ documentation.
 the compiled SDK through its public APIs and own the editor, rendering,
 interaction, and project workflows.
 
-**[Download SDK v1.0.0-alpha.2 — Advanced Computational Geometry](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.2)**
+**[Download SDK v1.0.0-alpha.3 — Consolidated Rapid Engineering Development](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.3)**
 
 The Windows x64-qualified .NET 10 pre-release includes the matching DLL pair,
-XML API documentation, C# examples, and a [printable developer reference](https://github.com/Coasterpete/QuantumDynamixLib/releases/download/v1.0.0-alpha.2/QuantumDynamixLib-Alpha-2-Developer-Reference.pdf).
-See the [Alpha 2 release notes](docs/Alpha2ReleaseNotes.md) and
-[qualification record](docs/Alpha2Qualification.md), or [build from source](#build-the-release-sdk).
-[Alpha 1 — Computational Performance Foundation](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.1) remains available.
+XML API documentation, C# examples, engineering guides, and a printable handbook.
+[Release notes](docs/Alpha3ReleaseNotes.md) · [Qualification](docs/Alpha3Qualification.md) · [Printable developer handbook](https://github.com/Coasterpete/QuantumDynamixLib/releases/download/v1.0.0-alpha.3/QuantumDynamixLib-Alpha-3-Developer-Handbook.pdf)
+
+Earlier pre-releases remain available. [Alpha 1 — Computational Performance Foundation](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.1) · [Alpha 2 — Advanced Computational Geometry](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.2)
 
 Licensed under the [MIT License](LICENSE).
 
@@ -28,6 +28,13 @@ Install a stable .NET 10 SDK in the **10.0.4xx** feature band. The repository's
 that band, and excludes prerelease SDKs. Both projects target `net10.0`.
 Run `dotnet --version` from the repository root to check the selected SDK.
 [.NET SDK selection](https://learn.microsoft.com/en-us/dotnet/core/tools/global-json)
+
+### Verify and try the release
+
+Download the Alpha 3 SDK ZIP and its `.sha256` file. Compare the hash printed
+by `Get-FileHash -Algorithm SHA256` with the sidecar, then extract the ZIP.
+From the extracted directory, run `dotnet run --project examples/Example01`.
+The example references the packaged DLLs directly. [SDK distribution guide](docs/SDKDistribution.md)
 
 ### Build the Release SDK
 
@@ -139,27 +146,44 @@ GPU probes live in standalone benchmark tooling.
 | --- | --- |
 | `QuantumDynamix.Math` | Double-precision vectors, 3×3 matrices, and Hamilton quaternions. Easing functions, time and distance timelines, feature-relative anchors, and multichannel regions with sided evaluation and join diagnostics. |
 | `QuantumDynamix.Splines` | Immutable scalar and spatial B-spline and NURBS editing, Bézier extraction, bounded approximation, and tensor-product surfaces with sided analytical derivatives, isocurves, and supported edits. |
-| `QuantumDynamix.Geometry` | Affine transforms, C0–C3 and G0–G2 continuity, surface differential geometry, conservative tessellation, indexed FP64 meshes, local FP32 conversion, length and area, deterministic BVH, sided proximity and intersection witnesses, and static clearance screening. |
-| `QuantumDynamix.Track` | Banked heartlines, offset spines, configurable rail arrangements, and independent distance maps. Section sweeps and transitions, repeated ties and connections, and revision-aware mesh publication. Regional longitudinal motion integrates time, speed, and station. |
-| `QuantumDynamix.Physics` | Newton–Euler rigid-body dynamics with RK4 and spherical or revolute multibody constraints with projected implicit-midpoint integration. Revolute joints allow independent wheel spin and report bearing reactions. Wheel/rail contact provides signed-gap geometry on declared smooth patches, first-order rigid normal impulses, and a separate compliant normal-contact solver using caller-supplied power-law coefficients. |
-| `QuantumDynamix.FVD` | Forward force-vector design (FVD) evaluation for an ideal point with prescribed heartline motion. It calculates world coordinate acceleration and specific force in the banked track frame, using caller-supplied gravity. Numerical 3D heartline reconstruction uses prescribed longitudinal motion, transverse coordinate acceleration, and banking. Quintic track spline fitting includes sampled forward verification. |
-| `QuantumDynamix.Supports` | Straight support-member geometry between a named rail-section datum and a supplied foundation point. |
-| `QuantumDynamix.Operations` | Block occupancy for one supplied train extent on an open or closed route, with an unknown state for missing or invalid localization. |
-| `QuantumDynamix.Telemetry` | Per-body center-of-mass position, speed, and instantaneous linear acceleration sampled at accepted constrained-step endpoints. |
+| `QuantumDynamix.Mathematics` | Deterministic dense and sparse linear solves, rank and residual diagnostics, bounded nonlinear least squares, and constrained optimization with separate feasibility results. |
+| `QuantumDynamix.Geometry` | Affine transforms, C0–C3 and G0–G2 continuity, surface differential geometry, conservative tessellation, indexed FP64 meshes, local FP32 conversion, length and area, deterministic BVH, sided proximity and intersection witnesses, static clearance, and interval-based dynamic clearance for supported motion. |
+| `QuantumDynamix.Track` | Banked heartlines, offset spines, rail arrangements, independent distance maps, section sweeps, transitions, ties, and revision-aware mesh publication. Regional longitudinal motion integrates time, speed, and station and supports caller-defined acceleration and eligible analytic primitives. |
+| `QuantumDynamix.Physics` | Newton–Euler rigid bodies, projected spherical and revolute multibody constraints, axial suspension, and rigid impacts with Coulomb contact on declared stationary patches. A separate normal-contact solver uses caller-supplied compliant power laws. |
+| `QuantumDynamix.Vehicles` | Train assembly with shared logical components, named attachments, explicit wheel/rail bindings, prescribed-path motion with track devices, and branch-constrained articulated placement. |
+| `QuantumDynamix.FVD` | Forward force-vector design, time- and distance-authored inverse specific-force reconstruction, hybrid regions, bounded endpoint and circuit optimization, and quintic track fitting with independently sampled forward verification. |
+| `QuantumDynamix.Supports` | Section sweeps and terrain-relative member geometry, plus preliminary linear-elastic truss and frame analysis. |
+| `QuantumDynamix.Operations` | Block occupancy, deterministic route and train operations, and moving-track carriage within the operations model. |
+| `QuantumDynamix.Telemetry` | Center-of-mass and body-fixed point telemetry at accepted states, with track-frame specific force where supported. |
 
 The numerical foundation uses FP64 geometry and state, analytic spline and
 NURBS derivatives, adaptive Gauss–Kronrod quadrature, and safeguarded
 station inversion. The engineering guides specify coordinate frames, sided
 limits at joins, units, numerical tolerances, and solver failure diagnostics.
 
-## M1 computational performance
+## Alpha 3 performance and limitations
+
+On the matched eight-chassis rolling-pull fixture, warm p95 fell from
+**8,608.447 to 548.167 ms** for 20 ms of simulated motion, about **15.7×** faster.
+Cumulative managed allocation fell from **8,780,169,184 to 76,709,104 bytes**
+per replay, about **99.1%** fewer allocated bytes. Peak process working set
+was measured separately at 54,943,744 and 55,816,192 bytes. Prepared
+varied-curvature 100 m FVD edits measured **63.254, 76.156, and 64.964 ms p95**.
+The matched runs used a Core i7-14700KF, Windows x64 and .NET 10 with the same
+fixtures, nearest-rank p95 and original analytical thresholds. [Methods and fixture results](docs/Alpha3PerformanceRefinement.md)
+
+- Articulated Level C contact remains slower than real time and wider multi-wheel train assemblies remain unqualified. Rigid contact covers declared stationary rail patches and a single Coulomb coefficient. Closed-loop and moving-rail contact dynamics are outside the qualified scope.
+- Prepared varied-curvature FVD preview remains above the 50 ms p95 objective. Sampled fit verification covers its stated probes.
+- The GPU evidence comes from standalone probes. Production integration remains unimplemented and requires separate approval. FP32 curve derivatives exceeded the tested limit. Device-loss recovery and asynchronous revision handling remain unqualified.
+- Structural analysis is preliminary. Windows x64 is the qualified platform. The SDK is not safety-certified engineering or real-world ride-control software. [Full limits and qualification](docs/Alpha3ReleaseNotes.md#qualification-boundaries)
+
+## Historical Alpha 1 computational performance
 
 | Status | Capability |
 | --- | --- |
 | Public SDK | Faster existing longitudinal motion, arc-length evaluation, and full FVD reconstruction and fit. The existing independently sampled forward-verification path remains the engineering acceptance path. |
 | Internal | FVD reconstruction preview sessions, validated checkpoints, dependency invalidation, cancellation, capped work, and partial coverage. |
 | Experimental | Optional adaptive arc-length seeds and standalone DirectX 12 and Vulkan benchmark probes. |
-| Future development | Inverse FVD and nonlinear optimization in provisional Alpha 3. |
 
 | Measured workload | M1 result |
 | --- | --- |
@@ -182,14 +206,12 @@ M1 development runs passed **596 tests** in both configurations with 13
 additional pending vehicle tests present.
 [Publication verification](docs/M1PublicationVerification.md)
 
-### Limits and development direction
+### Alpha 1 scope
 
 Internal preview latency depends on the affected upstream region and curvature.
 Nonzero distance-authored acceleration still uses nested quadrature. The GPU
 probes cover curve positions, with production geometry and engineering
-verification on the CPU. Full vehicle simulation, tangential wheel/rail
-friction, traction and braking, and structural support analysis remain outside
-the current capabilities. Alpha 2 geometry is public. The planned desktop application owns rendering and UI.
+verification on the CPU. These results describe the Alpha 1 baseline.
 
 ## M3.x development status
 
@@ -235,17 +257,22 @@ The report records the numerical comparisons and timing ranges.
 
 - **Alpha 1 — Computational Performance Foundation**
 - **Alpha 2 — Advanced Computational Geometry**
-- **Alpha 3 — Consolidated Rapid Engineering Development**, covering inverse FVD, nonlinear optimization, advanced computational mathematics, advanced vehicle dynamics, telemetry, dynamic clearance, ride operations, preliminary structural analysis, and optional production GPU integration.
-- **Beta — Tentative Integration, Stabilization and Validation**
-- **1.0.0 — First Stable SDK Release**
+- **Alpha 3 — Consolidated Rapid Engineering Development**
+- **Beta — Tentative integration, performance optimization, broader physical validation, and stabilization**
+- **1.0.0 — Stable SDK, subject to maturity**
 
-Alpha 3 consolidates the formerly proposed Alpha 3 through Alpha 6 scopes. The roadmap and future release timing are provisional.
+Production GPU integration requires separate approval. Future release timing is provisional.
 
 ### Alpha 2 limits
 
 Physical track sweeps report sampled deviation unless a conservative bound is supplied. General spline intersection topology remains incomplete, and queries can expose toleranced candidates or unresolved coverage. Independently authored surfaces require an explicit stitching policy. Periodic editing retains the documented restrictions. Static clearance covers geometric screening. Varied-curvature FVD preview remains above the 50 ms p95 objective. Alpha 2 is qualified on Windows x64 and carries existing XML documentation warnings. See the [full release limits](docs/Alpha2ReleaseNotes.md#known-limitations).
 
 ## Engineering guides
+
+- [Alpha 3 developer handbook](docs/Alpha3DeveloperHandbook.md) provides 12 independent C# examples that use the compiled DLL pair.
+- [Numerical solvers](docs/Alpha3NumericalSolvers.md) and [inverse FVD](docs/Alpha3InverseFvd.md) explain the solver contracts, reconstruction, and verification.
+- [Vehicle simulation and clearance](docs/Alpha3VehicleSimulationAndClearance.md), [ride operations and devices](docs/Alpha3OperationsAndDevices.md), and [structural analysis](docs/Alpha3StructuralAnalysis.md) document engineering use and model limits.
+- [Performance refinement](docs/Alpha3PerformanceRefinement.md) records the matched replays. [Zenith.NET feasibility](docs/Alpha3ZenithComputeFeasibility.md) and the [GPU integration recommendation](docs/Alpha3GpuIntegrationRecommendation.md) describe the measured experimental scope.
 
 - [Tessellation, track meshes, and spatial analysis](docs/Alpha2Geometry.md) covers the geometry and static-clearance methods, contracts, and limits.
 - [Alpha 2 developer reference](docs/Alpha2DeveloperReference.md) has short C# examples for geometry, track chunks, and spatial queries.
@@ -264,6 +291,9 @@ Physical track sweeps report sampled deviation unless a conservative bound is su
   limits. [Rigid wheel/rail contact foundation](docs/WheelRailContactFoundation.md)
   · [Compliant normal-contact foundation](docs/CompliantWheelRailContactFoundation.md)
   · [Wheel/rail contact examples](docs/WheelRailContactExamples.md)
+
+- Train assembly, attachment kinematics, and C# examples for a shared bogie
+  and a spinning wheel on a straight rail. [Vehicle mechanics foundation](docs/VehicleMechanicsFoundation.md)
 
 ## Usage examples
 
@@ -1006,7 +1036,7 @@ angular impulses are N*m*s, and division by the step gives an average load.
 The compliant result exposes instantaneous endpoint bearing reactions through
 `JointStep.AcceptedDynamics.RevoluteJointReactions` while retaining physical
 compression. Numerical projection corrections remain separate from physical loads.
-Neither normal-contact path implements tangential friction or enforces `v/r`.
+The rigid contact path can add a coupled Coulomb friction solve on explicitly declared patches. The compliant power-law path models normal force. The rolling speed relation emerges when the contact can sustain adhesion.
 
 Fast spin needs a timestep-refinement study. Halve h and compare accumulated
 phase, velocities, individual reactions, and energy for the same initial state
@@ -1028,8 +1058,8 @@ gaps, normals, witnesses, and relative material-point velocities.
 coupled bilateral/unilateral impulse solve and bounded numerical corrections.
 
 This is a first-order rigid inelastic approximation for small, determinate systems
-on declared regular smooth patches. It is not continuous collision detection or a
-complete vehicle model. Unresolved searches, unsupported features, dependent tight
+on declared regular smooth patches. The optional rigid Coulomb solve uses a single
+coefficient for the stick disk and sliding limit. Unresolved searches, unsupported features, dependent tight
 support rows, and exhausted solver budgets fail explicitly without advancing input
 snapshots. See [the engineering document](docs/WheelRailContactFoundation.md) for
 the exact supported domain, failure policy, units, and numerical limitations.

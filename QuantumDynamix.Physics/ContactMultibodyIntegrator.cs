@@ -10,12 +10,34 @@ namespace QuantumDynamix.Physics;
 /// Gap/h approximates collision timing. Bounded travel sampling is not continuous collision detection.</summary>
 /// <remarks>Uses the caller's external loads at the start snapshot, including Euler gyroscopic terms.
 /// Independent wheel spin uses explicit wheel bodies and revolute joints. No hidden compliance,
-/// gravity, retry, tangential friction, or guidance is supplied.</remarks>
+/// gravity, retry, or guidance is supplied. The original step is frictionless. Use
+/// <see cref="StepWithFriction"/> for stationary-rail Coulomb friction.</remarks>
 public static class ContactMultibodyIntegrator
 {
     public static ContactStepResult Step(WheelRailContactSystem system, MultibodyState state,
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
-        ContactSolverSettings settings)
+        ContactSolverSettings settings) => StepEntry(system, state, time, step, evaluateLoads, settings, null);
+
+    /// <summary>Advances a rigid-contact step with a coupled stationary-rail Coulomb friction law.</summary>
+    /// <param name="system">System and explicitly covered wheel/rail patch pairs.</param>
+    /// <param name="state">Consistent accepted start state.</param>
+    /// <param name="time">Start time in seconds.</param>
+    /// <param name="step">Positive integration step in seconds.</param>
+    /// <param name="evaluateLoads">External world forces and COM torques for each body at the start state.</param>
+    /// <param name="settings">Numerical settings for geometry, impulse and projection checks.</param>
+    /// <param name="friction">Explicit friction coefficient and coupling work budget.</param>
+    /// <returns>Accepted state and constrained impulses including tangential friction.</returns>
+    public static ContactStepResult StepWithFriction(WheelRailContactSystem system, MultibodyState state,
+        double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
+        ContactSolverSettings settings, CoulombFrictionSettings friction)
+    {
+        ArgumentNullException.ThrowIfNull(friction);
+        return StepEntry(system, state, time, step, evaluateLoads, settings, friction);
+    }
+
+    private static ContactStepResult StepEntry(WheelRailContactSystem system, MultibodyState state,
+        double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
+        ContactSolverSettings settings, CoulombFrictionSettings? friction)
     {
         ArgumentNullException.ThrowIfNull(system);
         ArgumentNullException.ThrowIfNull(settings);
@@ -25,7 +47,7 @@ public static class ContactMultibodyIntegrator
             || !double.IsFinite(time + step) || !(time + step > time))
         { throw new ArgumentOutOfRangeException(nameof(step), "Resolve distinct finite start/end times with a positive step."); }
         using var formulation = new ContactFormulationScope(system, rigid: true);
-        try { return StepCore(system, state, time, step, evaluateLoads, settings); }
+        try { return StepCore(system, state, time, step, evaluateLoads, settings, friction); }
         catch (ContactSolveException error)
         {
             throw new ContactSolveException(error.Failure, error.Stage, error.Explanation,
@@ -45,11 +67,12 @@ public static class ContactMultibodyIntegrator
 
     private static ContactStepResult StepCore(WheelRailContactSystem system, MultibodyState state,
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
-        ContactSolverSettings settings)
+        ContactSolverSettings settings, CoulombFrictionSettings? friction)
     {
         MultibodySystem dynamics = system.Dynamics;
+        var stationSamples = new WheelRailContactGeometry.StationSamples();
         ConstraintAssembly initial = new(dynamics, state, settings.Joints, "Initial contact joints");
-        var contacts = WheelRailContactGeometry.Query(system, state, settings.Geometry).Contacts;
+        var contacts = WheelRailContactGeometry.Query(system, state, settings.Geometry, stationSamples).Contacts;
         if (initial.PositionNorm(settings.Joints) > 1 || initial.VelocityNorm(settings.Joints) > 1
             || contacts.Any(c => c.Gap < -settings.PositionTolerance))
         { throw new ContactSolveException(ContactSolveFailure.InconsistentInitialState, "Initial contact state", "Supply assembled joints and nonpenetrating wheels (separate m, m/s, rad and angular-row-rate tolerances)."); }
@@ -73,30 +96,43 @@ public static class ContactMultibodyIntegrator
         // Retain the established spherical-only discrete equations and reaction semantics.
         for (int i = 3 * dynamics.Joints.Count; i < equalities; i++) { lower[i] -= step * initial.Bias[i]; }
         for (int i = 0; i < contacts.Count; i++) { lower[equalities + i] = -contacts[i].Gap / step; }
-        var solve = new ContactConstraintSolve(dynamics, rows, equalities, lower, free, settings,
-            settings.VelocityTolerance, settings.ImpulseTolerance, "Coupled contact impulses", checkReactionRank: true,
-            angularRows: initial.AngularRows, angularFeasibilityTolerance: settings.Joints.AngularConstraints.AngularVelocityTolerance);
+        const string impulseStage = "Coupled contact impulses";
+        ContactConstraintSolve.PreparedMatrix? prepared = null;
+        ContactConstraintSolve SolveNormal(double[] velocity) => new(dynamics, rows, equalities, lower, velocity, settings,
+            settings.VelocityTolerance, settings.ImpulseTolerance, impulseStage, checkReactionRank: true,
+            angularRows: initial.AngularRows, angularFeasibilityTolerance: settings.Joints.AngularConstraints.AngularVelocityTolerance,
+            prepared: prepared);
+        Vector3d[]? tangentImpulses = null;
+        ContactConstraintSolve solve;
+        if (friction is { Coefficient: > 0 } && contacts.Count != 0)
+        {
+            prepared = new(dynamics, rows, equalities, settings.Joints, impulseStage);
+            (solve, tangentImpulses) = CoulombContactIteration.Solve(dynamics, state, contacts, free,
+                rows, lower, equalities, SolveNormal, settings, friction);
+        }
+        else { solve = SolveNormal(free); }
         CheckTravel(system, solve.Values, step, settings);
         MultibodyState predicted = Advance(state, solve.Values, step);
         // Bounded checks of the actual proposed discrete path. Thin features between samples can
         // still be missed: travel settings and refinement remain the caller's responsibility.
+        IReadOnlyList<WheelRailContactSample> predictedContacts = [];
         for (int sample = 1; sample <= settings.TravelSamples; sample++)
         {
             MultibodyState probe = sample == settings.TravelSamples ? predicted
                 : Advance(state, solve.Values, step * sample / settings.TravelSamples);
-            var pathContacts = WheelRailContactGeometry.Query(system, probe, settings.Geometry).Contacts;
+            var pathContacts = WheelRailContactGeometry.Query(system, probe, settings.Geometry, stationSamples).Contacts;
+            if (sample == settings.TravelSamples) { predictedContacts = pathContacts; }
             foreach (WheelRailContactSample contact in pathContacts)
             {
                 if (contact.Gap < -settings.MaximumPositionCorrection)
                 { throw new ContactSolveException(ContactSolveFailure.StepResolution, "Contact travel", "Sampled path penetration exceeds the supplied correction limit (m); reduce the step.", contact.WheelId, contact.PatchId, residual: -contact.Gap); }
             }
         }
-        MultibodyState accepted = ProjectPositions(system, predicted, settings, out int projectionIterations);
-        var acceptedContacts = WheelRailContactGeometry.Query(system, accepted, settings.Geometry).Contacts;
-        ConstraintAssembly endpoint = new(dynamics, accepted, settings.Joints, "Endpoint contact joints");
+        MultibodyState accepted = ProjectPositions(system, predicted, predictedContacts, settings, stationSamples,
+            out int projectionIterations, out var positionContacts, out ConstraintAssembly endpoint);
         // Restore joint velocity consistency at corrected poses without worsening any contact's
         // post-impulse normal closing velocity. Gap/h can legitimately leave a new contact closing.
-        double[,] endpointRows = Rows(endpoint, accepted, acceptedContacts);
+        double[,] endpointRows = Rows(endpoint, accepted, positionContacts);
         double[] endpointVelocity = ConstraintAssembly.Velocities(accepted);
         double[] endpointLower = new double[endpointRows.GetLength(0)];
         double[] before = ConstrainedLinearAlgebra.Multiply(endpointRows, endpointVelocity);
@@ -106,7 +142,17 @@ public static class ContactMultibodyIntegrator
             settings.ImpulseTolerance, "Numerical endpoint velocity correction", angularRows: endpoint.AngularRows,
             angularFeasibilityTolerance: settings.Joints.AngularConstraints.AngularVelocityTolerance / 4);
         accepted = WithVelocities(accepted, velocityCorrection.Values);
-        acceptedContacts = WheelRailContactGeometry.Query(system, accepted, settings.Geometry).Contacts;
+        // Velocity projection leaves all poses fixed. Keep the independently searched
+        // witnesses and update their material velocities from the accepted state.
+        WheelRailContactSample[] acceptedContacts = new WheelRailContactSample[positionContacts.Count];
+        for (int i = 0; i < acceptedContacts.Length; i++)
+        {
+            WheelRailContactSample contact = positionContacts[i];
+            RigidBodyState body = accepted.Bodies[contact.BodyIndex];
+            Vector3d velocity = body.LinearVelocity + Vector3d.Cross(body.WorldAngularVelocity,
+                contact.WheelPoint - body.Pose.Position);
+            acceptedContacts[i] = contact with { RelativeVelocity = velocity, NormalVelocity = Vector3d.Dot(contact.Normal, velocity) };
+        }
         endpoint = new(dynamics, accepted, settings.Joints, "Accepted contact joints");
         double gap = endpoint.MaximumLinearError(endpoint.PositionError);
         double slip = endpoint.MaximumLinearError(endpoint.VelocityError);
@@ -121,6 +167,7 @@ public static class ContactMultibodyIntegrator
             WheelRailContactSample contact = contacts[i];
             double magnitude = solve.Multipliers[equalities + i];
             Vector3d impulse = contact.Normal * magnitude;
+            if (tangentImpulses is not null) { impulse += tangentImpulses[i]; }
             Vector3d angular = Vector3d.Cross(contact.WheelPoint - state.Bodies[contact.BodyIndex].Pose.Position, impulse);
             impulses[i] = new(contact, magnitude, impulse, angular, impulse / step, angular / step);
             averageLoads[contact.BodyIndex] += new RigidBodyLoads(impulse / step, angular / step);
@@ -154,8 +201,8 @@ public static class ContactMultibodyIntegrator
                 (raw.Pose.Orientation.Conjugated() * final.Pose.Orientation).Normalized(),
                 final.LinearVelocity - raw.LinearVelocity, final.BodyAngularVelocity - raw.BodyAngularVelocity);
         }
-        return new(accepted, impulses, acceptedContacts.ToArray(), jointImpulses, revoluteImpulses, averageLoads, corrections,
-            new(solve.Iterations, projectionIterations, acceptedContacts.Count == 0 ? 0 : acceptedContacts.Min(c => c.Gap),
+        return new(accepted, impulses, acceptedContacts, jointImpulses, revoluteImpulses, averageLoads, corrections,
+            new(solve.Iterations, projectionIterations, acceptedContacts.Length == 0 ? 0 : acceptedContacts.Min(c => c.Gap),
                 gap, slip, solve.FeasibilityError, solve.NegativeImpulse, solve.ComplementarityError,
                 solve.LinearError, solve.MomentumError, solve.MinimumPivot)
             {
@@ -167,13 +214,15 @@ public static class ContactMultibodyIntegrator
     }
 
     private static MultibodyState ProjectPositions(WheelRailContactSystem system, MultibodyState predicted,
-        ContactSolverSettings settings, out int iterations)
+        IReadOnlyList<WheelRailContactSample> predictedContacts, ContactSolverSettings settings,
+        WheelRailContactGeometry.StationSamples stationSamples, out int iterations,
+        out IReadOnlyList<WheelRailContactSample> contacts, out ConstraintAssembly joints)
     {
         MultibodyState state = predicted;
+        joints = new(system.Dynamics, state, settings.Joints, "Contact position correction");
+        contacts = predictedContacts;
         for (iterations = 0; ; iterations++)
         {
-            ConstraintAssembly joints = new(system.Dynamics, state, settings.Joints, "Contact position correction");
-            var contacts = WheelRailContactGeometry.Query(system, state, settings.Geometry).Contacts;
             double norm = PositionNorm(joints, contacts, settings);
             if (norm <= 1) { return state; }
             if (iterations >= settings.MaximumProjectionIterations)
@@ -196,10 +245,10 @@ public static class ContactMultibodyIntegrator
                 MultibodyState candidate = Displace(state, correction.Values, fraction);
                 CheckCorrections(predicted, candidate, settings);
                 ConstraintAssembly candidateJoints = new(system.Dynamics, candidate, settings.Joints, "Position correction trial");
-                var candidateContacts = WheelRailContactGeometry.Query(system, candidate, settings.Geometry).Contacts;
+                var candidateContacts = WheelRailContactGeometry.Query(system, candidate, settings.Geometry, stationSamples).Contacts;
                 double trialNorm = PositionNorm(candidateJoints, candidateContacts, settings);
                 if (trialNorm <= 1 || trialNorm < norm * (1 - 1e-4 * fraction))
-                { state = candidate; improved = true; break; }
+                { state = candidate; joints = candidateJoints; contacts = candidateContacts; improved = true; break; }
             }
             if (!improved)
             { throw new ContactSolveException(ContactSolveFailure.PositionProjection, "Contact position correction", "Line search failed; residual is tolerance-scaled.", iterations: iterations, residual: norm); }
@@ -271,7 +320,7 @@ public static class ContactMultibodyIntegrator
             bodies[i] = new(new(state.Bodies[i].Pose.Position + v * step,
                 state.Bodies[i].Pose.Orientation * Rotation(omega * step)), v, omega);
         }
-        return new(bodies);
+        return MultibodyState.FromOwnedArray(bodies);
     }
 
     private static MultibodyState Displace(MultibodyState state, double[] displacement, double fraction)
@@ -284,12 +333,19 @@ public static class ContactMultibodyIntegrator
                 body.Pose.Orientation * Rotation(ConstraintAssembly.Get(displacement, 6 * i + 3) * fraction)),
                 body.LinearVelocity, body.BodyAngularVelocity);
         }
-        return new(bodies);
+        return MultibodyState.FromOwnedArray(bodies);
     }
 
-    private static MultibodyState WithVelocities(MultibodyState state, double[] velocities) => new(
-        state.Bodies.Select((body, i) => new RigidBodyState(body.Pose,
-            ConstraintAssembly.Get(velocities, 6 * i), ConstraintAssembly.Get(velocities, 6 * i + 3))));
+    private static MultibodyState WithVelocities(MultibodyState state, double[] velocities)
+    {
+        var bodies = new RigidBodyState[state.Bodies.Count];
+        for (int i = 0; i < bodies.Length; i++)
+        {
+            bodies[i] = new(state.Bodies[i].Pose, ConstraintAssembly.Get(velocities, 6 * i),
+                ConstraintAssembly.Get(velocities, 6 * i + 3));
+        }
+        return MultibodyState.FromOwnedArray(bodies);
+    }
 
     private static Quaterniond Rotation(Vector3d vector) => vector.Length == 0
         ? Quaterniond.Identity : Quaterniond.FromAxisAngle(vector, vector.Length);
