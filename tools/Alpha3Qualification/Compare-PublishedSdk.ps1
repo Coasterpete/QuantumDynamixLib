@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory)][string]$CandidateDirectory,
     [Parameter(Mandatory)][string]$Alpha1Archive,
     [Parameter(Mandatory)][string]$Alpha2Archive,
-    [Parameter(Mandatory)][string]$InventoryPath
+    [Parameter(Mandatory)][string]$InventoryPath,
+    [string]$Alpha3Archive,
+    [string]$LocalMathematicsVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,10 +82,26 @@ try {
                 throw "$($reference.Name) retained entries failed qualification."
             }
         }
+        $alpha3Count = 0
+        if ($Alpha3Archive) {
+            $sha = (Get-Content -Raw -LiteralPath "$Alpha3Archive.sha256").Trim() -split '\s+' | Select-Object -First 1
+            $alpha3 = Open-PublishedArchive $Alpha3Archive $sha
+            try { $published3 = @(Get-SdkApi 'published-alpha3' $alpha3) }
+            finally { $alpha3.Dispose() }
+            $alpha3Count = $published3.Count
+            $missing = @(Compare-Object $published3 $current -CaseSensitive | Where-Object SideIndicator -eq '<=')
+            if ($alpha3Count -ne 6256 -or $missing.Count) {
+                $missing | ForEach-Object { Write-Host $_.InputObject }
+                throw 'Alpha 3 retained entries failed qualification.'
+            }
+        }
         foreach ($name in $assemblyNames) {
             $file = "$name.deps.json"
-            $expected = [Text.Encoding]::UTF8.GetString((Read-ArchiveEntry $alpha2 $file)) | ConvertFrom-Json |
-                ConvertTo-Json -Compress -Depth 64
+            $expectedText = [Text.Encoding]::UTF8.GetString((Read-ArchiveEntry $alpha2 $file))
+            if ($LocalMathematicsVersion) {
+                $expectedText = $expectedText.Replace('0.1.0-phaseb.1', $LocalMathematicsVersion)
+            }
+            $expected = $expectedText | ConvertFrom-Json | ConvertTo-Json -Compress -Depth 64
             $actual = Get-Content -Raw -LiteralPath (Join-Path $candidate $file) | ConvertFrom-Json |
                 ConvertTo-Json -Compress -Depth 64
             if ($actual -cne $expected) { throw "Dependency manifest differs from Alpha 2 for $name." }
@@ -92,8 +110,10 @@ try {
         [pscustomobject]@{
             Alpha1Retained = $published1.Count
             Alpha2Retained = $published2.Count
+            Alpha3Retained = $alpha3Count
             CandidateEntries = $current.Count
-            DependencyManifestChanges = 0
+            DependencyManifestChanges = if ($LocalMathematicsVersion) { $assemblyNames.Count } else { 0 }
+            AllowedMathematicsPackageVersion = $LocalMathematicsVersion
         }
     } finally { $alpha2.Dispose() }
 } finally { $alpha1.Dispose() }

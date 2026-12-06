@@ -3,7 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>true</IsPackable>
-    <Version>0.1.0-phaseb.1</Version>
+    <Version>0.1.1-functions.1</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
     <Authors>Peter D. Violas</Authors>
     <Description>Managed numerical kernels shared by the QuantumDynamix SDK and ProjectPD.</Description>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>

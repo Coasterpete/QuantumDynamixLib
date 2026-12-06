@@ -8,6 +8,7 @@ internal sealed class KernelSegment : IKernelFunction
 {
     private readonly Dictionary<double, double>? breakpointSources;
     private readonly double? exactEnd;
+    private readonly bool useAvailableOrder;
 
     public double Minimum { get; }
     public double Maximum { get; }
@@ -15,6 +16,13 @@ internal sealed class KernelSegment : IKernelFunction
     public double Scale { get; }
     public IKernelFunction Function { get; }
     public IReadOnlyList<double> Breakpoints { get; }
+
+    internal bool TryRestoreBreakpoint(double argument, out double source)
+    {
+        source = default;
+        return argument > Minimum && argument < Maximum
+            && breakpointSources is not null && breakpointSources.TryGetValue(argument, out source);
+    }
 
     public KernelSegment(double minimum, double maximum, IKernelFunction function, double scale = 1, double offset = 0, double? exactEnd = null)
     {
@@ -26,6 +34,11 @@ internal sealed class KernelSegment : IKernelFunction
         Minimum = minimum;
         Maximum = maximum;
         Function = function;
+        useAvailableOrder = function is KernelEasing { Extended: not null } or KernelConstant or KernelStep
+            or KernelPolynomial or KernelHermite or KernelAffineFunction or KernelComposition
+            or KernelTimeline { PreservesPointValues: true };
+        if (useAvailableOrder && scale != 0 && !double.IsFinite(1 / (maximum - minimum)))
+        { throw new ArgumentException("The segment cannot resolve a finite argument scale."); }
         Offset = offset;
         Scale = scale;
         this.exactEnd = exactEnd;
@@ -44,7 +57,10 @@ internal sealed class KernelSegment : IKernelFunction
         {
             x = source;
         }
-        KernelJet transformed = Function.Evaluate(x, side).Transform(Offset, Scale, 1 / (Maximum - Minimum));
+        KernelJet jet = Function.Evaluate(x, side);
+        double derivativeScale = 1 / (Maximum - Minimum);
+        KernelJet transformed = useAvailableOrder ? jet.TransformAvailable(Offset, Scale, derivativeScale)
+            : jet.Transform(Offset, Scale, derivativeScale);
         return argument == Maximum && exactEnd.HasValue ? transformed.WithValue(exactEnd.Value) : transformed;
     }
 }
@@ -55,6 +71,7 @@ internal sealed class KernelTimeline : IKernelFunction
     private readonly IKernelFunction[] segments;
     private readonly bool compareInternalBreakpoints;
     private readonly double[] breakpoints;
+    internal bool PreservesPointValues { get; }
     public KernelBoundary Boundary { get; }
     public bool AllowsDiscontinuities { get; }
     public double ContinuityTolerance { get; }
@@ -65,6 +82,10 @@ internal sealed class KernelTimeline : IKernelFunction
 
     public KernelTimeline(IEnumerable<IKernelFunction> segments, KernelBoundary boundary = KernelBoundary.Reject,
         bool allowDiscontinuities = false, double continuityTolerance = 1e-10, bool compareInternalBreakpoints = false)
+        : this(segments, boundary, allowDiscontinuities, continuityTolerance, compareInternalBreakpoints, false) { }
+
+    internal KernelTimeline(IEnumerable<IKernelFunction> segments, KernelBoundary boundary, bool allowDiscontinuities,
+        double continuityTolerance, bool compareInternalBreakpoints, bool preservePointValues)
     {
         ArgumentNullException.ThrowIfNull(segments);
         if (!Enum.IsDefined(boundary)) { throw new ArgumentOutOfRangeException(nameof(boundary)); }
@@ -79,6 +100,7 @@ internal sealed class KernelTimeline : IKernelFunction
         }
         ScalarCheck.Interval(Minimum, Maximum);
         this.compareInternalBreakpoints = compareInternalBreakpoints;
+        PreservesPointValues = preservePointValues;
         Boundary = boundary;
         AllowsDiscontinuities = allowDiscontinuities;
         ContinuityTolerance = continuityTolerance;
@@ -115,7 +137,12 @@ internal sealed class KernelTimeline : IKernelFunction
         {
             bool atStart = argument == Minimum;
             KernelJet inside = atStart ? segments[0].Evaluate(Minimum, KernelSide.Right) : segments[^1].Evaluate(Maximum, KernelSide.Left);
-            if (Boundary == KernelBoundary.Reject) { return inside; }
+            if (Boundary == KernelBoundary.Reject)
+            {
+                if (PreservesPointValues && side == KernelSide.Automatic)
+                { return (atStart ? segments[0] : segments[^1]).Evaluate(argument); }
+                return inside;
+            }
             KernelJet outside = Boundary switch
             {
                 KernelBoundary.Hold => new(inside.Value),
@@ -133,7 +160,17 @@ internal sealed class KernelTimeline : IKernelFunction
         }
         if (index > 0 && argument == segments[index].Minimum)
         {
-            return Choose(segments[index - 1].Evaluate(argument, KernelSide.Left), segments[index].Evaluate(argument, KernelSide.Right), side);
+            KernelJet left = segments[index - 1].Evaluate(argument, KernelSide.Left);
+            KernelJet right = segments[index].Evaluate(argument, KernelSide.Right);
+            KernelJet chosen = Choose(left, right, side);
+            if (PreservesPointValues && side == KernelSide.Automatic)
+            {
+                KernelJet point = segments[index].Evaluate(argument);
+                if (point.Value != left.Value || point.Value != right.Value)
+                { return point.LimitOrder(0); }
+                return chosen.LimitOrder(point.DerivativeOrder);
+            }
+            return chosen;
         }
         IKernelFunction segment = segments[index];
         if (compareInternalBreakpoints && side == KernelSide.Automatic && Array.BinarySearch(breakpoints, argument) >= 0)
@@ -150,7 +187,10 @@ internal sealed class KernelTimeline : IKernelFunction
         var failures = new List<KernelContinuity>();
         foreach (double point in Breakpoints)
         {
-            int order = ScalarCheck.Continuity(Evaluate(point, KernelSide.Left), Evaluate(point, KernelSide.Right), ContinuityTolerance);
+            KernelJet left = Evaluate(point, KernelSide.Left);
+            KernelJet right = Evaluate(point, KernelSide.Right);
+            int order = ScalarCheck.Continuity(left, right, ContinuityTolerance);
+            if (PreservesPointValues && Evaluate(point).Value != right.Value) { order = -1; }
             if (order < requiredOrder) { failures.Add(new(point, order)); }
         }
         if (Boundary != KernelBoundary.Reject)

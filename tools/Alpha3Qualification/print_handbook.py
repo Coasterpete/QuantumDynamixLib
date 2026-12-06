@@ -13,6 +13,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
+    KeepTogether,
     PageBreak,
     Paragraph,
     Preformatted,
@@ -24,10 +25,11 @@ def block_text(lines):
     return "\n".join(lines).replace("\u2212", "-")
 
 
-def paragraph_text(text):
+def paragraph_text(text, inline_code=False):
     text = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", text)
     text = text.replace("\u2212", "-").replace("\u2011", "-")
-    return escape(text)
+    text = escape(text)
+    return re.sub(r"`([^`]+)`", r"<font name='GuideCode' size='9'>\1</font>", text) if inline_code else text
 
 
 def register_fonts(fonts):
@@ -39,7 +41,7 @@ def register_fonts(fonts):
         pdfmetrics.registerFont(TTFont(alias, str(fonts / file_name)))
 
 
-def render(source, path, fonts):
+def render(source, path, fonts, edition="ALPHA 3", metadata_title="QuantumDynamixLib Alpha 3 SDK Programming Handbook"):
     register_fonts(fonts)
     ink = colors.HexColor("#14263b")
     text = colors.HexColor("#223348")
@@ -59,7 +61,7 @@ def render(source, path, fonts):
                           spaceBefore=4, spaceAfter=14)
     document = SimpleDocTemplate(str(path), pagesize=letter, leftMargin=55, rightMargin=55,
                                  topMargin=61, bottomMargin=51,
-                                 title="QuantumDynamixLib Alpha 3 SDK Programming Handbook",
+                                 title=metadata_title,
                                  author="QuantumDynamixLib")
     sections = []
     buffer = []
@@ -67,10 +69,11 @@ def render(source, path, fonts):
     source_lines = source.splitlines()
     in_code = False
     started_section = False
+    style_formulas = edition != "ALPHA 3"
 
     def flush_prose():
         if buffer:
-            sections.append(Paragraph(paragraph_text(" ".join(buffer)), prose))
+            sections.append(Paragraph(paragraph_text(" ".join(buffer), style_formulas), prose))
             buffer.clear()
 
     def flush_code(lines):
@@ -78,7 +81,8 @@ def render(source, path, fonts):
             for line in lines:
                 if pdfmetrics.stringWidth(line, code.fontName, code.fontSize) > document.width - 35:
                     raise ValueError(f"Code line exceeds the printable width: {line}")
-            sections.append(Preformatted(block_text(lines), code))
+            block = Preformatted(block_text(lines), code)
+            sections.append(KeepTogether([block]) if style_formulas and len(lines) <= 30 else block)
             lines.clear()
 
     for line in source_lines:
@@ -120,7 +124,7 @@ def render(source, path, fonts):
         canvas.setFillColor(secondary)
         canvas.setFont("GuideBody", 8)
         canvas.drawString(55, 760, "QUANTUMDYNAMIXLIB SDK")
-        canvas.drawRightString(557, 760, "ALPHA 3")
+        canvas.drawRightString(557, 760, edition)
         canvas.setStrokeColor(rules)
         canvas.line(55, 750, 557, 750)
         canvas.line(55, 40, 557, 40)
@@ -144,8 +148,10 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--fonts", type=Path, default=Path("C:/Windows/Fonts"))
+    parser.add_argument("--edition", default="ALPHA 3")
+    parser.add_argument("--title", default="QuantumDynamixLib Alpha 3 SDK Programming Handbook")
     args = parser.parse_args()
-    render(args.source.read_text(encoding="utf-8-sig"), args.destination, args.fonts)
+    render(args.source.read_text(encoding="utf-8-sig"), args.destination, args.fonts, args.edition, args.title)
 
 
 if __name__ == "__main__":

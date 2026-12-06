@@ -1,6 +1,10 @@
 namespace QuantumDynamix.Mathematics;
 
-internal enum KernelEasingKind { Linear, Quadratic, Cubic, Quartic, Quintic, Sine, Cosine, Plateau, Custom }
+internal enum KernelEasingKind
+{
+    Linear, Quadratic, Cubic, Quartic, Quintic, Sine, Cosine, Plateau, Custom,
+    Exponential, Circular, Back, Elastic, Bounce, CubicSmoothstep, QuinticSmootherstep, SmoothShoulder
+}
 internal enum KernelEasingDirection { In, Out, InOut }
 
 /// <summary>Normalized transitions. Sine and Cosine remain distinct presets with shared mathematics.</summary>
@@ -11,6 +15,7 @@ internal sealed class KernelEasing : IKernelFunction
     private readonly double holdStart;
     private readonly double holdEnd;
     private readonly double holdValue;
+    internal ExtendedEasing? Extended { get; }
     public KernelEasingKind Kind { get; }
     public KernelEasingDirection Direction { get; }
     public double Minimum => 0;
@@ -21,6 +26,14 @@ internal sealed class KernelEasing : IKernelFunction
     public KernelEasing(KernelEasingKind kind = KernelEasingKind.Linear, KernelEasingDirection direction = KernelEasingDirection.In,
         double holdStart = 0.25, double holdEnd = 0.75, double holdValue = 0.5)
         : this(kind, direction, holdStart, holdEnd, holdValue, null, Array.Empty<double>()) { }
+
+    internal KernelEasing(ExtendedEasing extended)
+    {
+        Extended = extended;
+        Kind = extended.Kind;
+        Direction = extended.Direction;
+        Breakpoints = extended.Breakpoints;
+    }
 
     private KernelEasing(KernelEasingKind kind, KernelEasingDirection direction, double a, double b, double h,
         Func<double, KernelSide, KernelJet>? custom, IEnumerable<double> customBreakpoints)
@@ -34,6 +47,12 @@ internal sealed class KernelEasing : IKernelFunction
         holdEnd = b;
         holdValue = h;
         this.custom = custom;
+        if (kind >= KernelEasingKind.Exponential)
+        {
+            Extended = new(kind, direction);
+            Breakpoints = Extended.Breakpoints;
+            return;
+        }
         double[] points = kind == KernelEasingKind.Plateau ? new[] { a, b } : customBreakpoints.ToArray();
         if (direction == KernelEasingDirection.In || points.Length == 0)
         {
@@ -64,6 +83,7 @@ internal sealed class KernelEasing : IKernelFunction
     public KernelJet Evaluate(double argument, KernelSide side = KernelSide.Automatic)
     {
         ScalarCheck.Argument(argument, 0, 1, side);
+        if (Extended is not null) { return Extended.Evaluate(argument, side); }
         if (Direction == KernelEasingDirection.In) { return Base(argument, side); }
         if (Direction == KernelEasingDirection.Out)
         {

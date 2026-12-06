@@ -83,7 +83,11 @@ Run it with `dotnet run -c Release`. The expected length is about `15.707963` m 
 
 ## Evaluate NuGet in a local feed
 
-The existing packaging configuration produces the engineering package and a separate mathematics package. Pack both into a local directory using the same source revision.
+The mathematics expansion uses `QuantumDynamix.Mathematics 0.1.1-functions.1` and retains assembly version `0.1.0.0`. See the [local handoff](ProjectPDMathematicsHandoff.md) for package provenance, standalone use, and qualification guidance.
+
+### Historical local package evaluation
+
+The commands in this subsection describe the historical Phase B evaluation. Run them from the corresponding historical source to reproduce those package version references. The original pinned package is preserved separately.
 
 ```powershell
 dotnet pack QuantumDynamix.Mathematics/QuantumDynamix.Mathematics.csproj -c Release -p:GenerateDocumentationFile=true -o artifacts/local-feed

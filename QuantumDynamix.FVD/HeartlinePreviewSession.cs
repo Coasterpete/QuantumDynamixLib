@@ -5,6 +5,7 @@ using QuantumDynamix.Math;
 using QuantumDynamix.Math.Functions;
 using QuantumDynamix.Math.Numerics;
 using QuantumDynamix.Math.Timelines;
+using QuantumDynamix.Mathematics;
 using QuantumDynamix.Splines.Curves;
 
 namespace QuantumDynamix.FVD;
@@ -402,10 +403,29 @@ internal sealed class HeartlinePreviewSession
             {
                 case EasingFunction easing: return easing.Kind == EasingKind.Custom;
                 case RiseHoldFallEnvelope or ScalarSpline: return false;
+                case ScalarFunction scalar: return OpaqueKernel(scalar.Kernel);
                 case FunctionSegment segment: return segment.Scale != 0 && Opaque(segment.Function);
                 case ScalarTimeline timeline:
                     foreach (var segment in timeline.Segments) { if (Opaque(segment)) { return true; } }
                     return false;
+                default: return true;
+            }
+        }
+
+        bool OpaqueKernel(IKernelFunction function)
+        {
+            budget.Charge();
+            switch (function)
+            {
+                case KernelConstant or KernelStep or KernelPolynomial or KernelHermite or KernelEnvelope: return false;
+                case KernelEasing easing: return easing.Kind == KernelEasingKind.Custom;
+                case KernelAffineFunction affine: return affine.Scale != 0 && OpaqueKernel(affine.Source);
+                case KernelSegment segment: return segment.Scale != 0 && OpaqueKernel(segment.Function);
+                case KernelComposition composition: return OpaqueKernel(composition.Outer) || OpaqueKernel(composition.Inner);
+                case KernelTimeline timeline:
+                    foreach (IKernelFunction piece in timeline.Segments) { if (OpaqueKernel(piece)) { return true; } }
+                    return false;
+                case ScalarFunctionBridge bridge: return Opaque(bridge.Source);
                 default: return true;
             }
         }

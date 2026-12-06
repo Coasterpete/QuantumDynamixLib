@@ -11,10 +11,21 @@ documentation.
 the compiled SDK through its public APIs and own the editor, rendering,
 interaction, and project workflows.
 
+## Current development source
+
+The `main` branch includes the expanded scalar functions, analytic derivatives
+through third order, and conservative range diagnostics. This source was
+qualified with 759 tests in Debug and Release. The local companion package is
+`QuantumDynamix.Mathematics 0.1.1-functions.1` with assembly version `0.1.0.0`.
+[Mathematical functions](docs/MathematicalFunctions.md) · [SDK programming handbook source](docs/SDKProgrammingHandbook.md) · [ProjectPD mathematics handoff](docs/ProjectPDMathematicsHandoff.md)
+
+## Published Alpha 3 SDK
+
 **[Download SDK v1.0.0-alpha.3 — Consolidated Rapid Engineering Development](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.3)**
 
 The Windows x64-qualified .NET 10 pre-release includes the matching DLL pair,
 XML API documentation, C# examples, engineering guides, and a printable handbook.
+The published DLLs and handbook come from the `v1.0.0-alpha.3` tag.
 [Release notes](docs/Alpha3ReleaseNotes.md) · [Qualification](docs/Alpha3Qualification.md) · [Printable developer handbook](https://github.com/Coasterpete/QuantumDynamixLib/releases/download/v1.0.0-alpha.3/QuantumDynamixLib-Alpha-3-Developer-Handbook.pdf)
 
 Earlier pre-releases remain available. [Alpha 1 — Computational Performance Foundation](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.1) · [Alpha 2 — Advanced Computational Geometry](https://github.com/Coasterpete/QuantumDynamixLib/releases/tag/v1.0.0-alpha.2)
@@ -36,7 +47,7 @@ by `Get-FileHash -Algorithm SHA256` with the sidecar, then extract the ZIP.
 From the extracted directory, run `dotnet run --project examples/Example01`.
 The example references the packaged DLLs directly. [SDK distribution guide](docs/SDKDistribution.md)
 
-### Build the Release SDK
+### Build the development SDK
 
 From the repository root, build the library project and generate its XML API
 documentation.

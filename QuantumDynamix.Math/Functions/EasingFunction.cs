@@ -4,7 +4,44 @@ using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.Math.Functions;
 
-public enum EasingKind { Linear, Quadratic, Cubic, Quartic, Quintic, Sine, Cosine, Plateau, Custom }
+/// <summary>Stable identifiers for normalized transition shapes.</summary>
+public enum EasingKind
+{
+    /// <summary>First-power transition.</summary>
+    Linear = 0,
+    /// <summary>Second-power transition.</summary>
+    Quadratic = 1,
+    /// <summary>Third-power transition.</summary>
+    Cubic = 2,
+    /// <summary>Fourth-power transition.</summary>
+    Quartic = 3,
+    /// <summary>Fifth-power transition.</summary>
+    Quintic = 4,
+    /// <summary>The legacy sinusoidal transition.</summary>
+    Sine = 5,
+    /// <summary>The distinct legacy cosine preset with the same mathematics as Sine.</summary>
+    Cosine = 6,
+    /// <summary>Seventh-order shoulders separated by an intermediate hold.</summary>
+    Plateau = 7,
+    /// <summary>A caller-supplied normalized transition.</summary>
+    Custom = 8,
+    /// <summary>Continuously normalized exponential.</summary>
+    Exponential = 9,
+    /// <summary>Quarter-circle transition with a singular derivative.</summary>
+    Circular = 10,
+    /// <summary>Cubic transition with adjustable overshoot.</summary>
+    Back = 11,
+    /// <summary>Continuously normalized damped cosine.</summary>
+    Elastic = 12,
+    /// <summary>Piecewise-quadratic transition with slope jumps.</summary>
+    Bounce = 13,
+    /// <summary>Symmetric cubic with zero endpoint slope.</summary>
+    CubicSmoothstep = 14,
+    /// <summary>Symmetric quintic with zero endpoint slope and curvature.</summary>
+    QuinticSmootherstep = 15,
+    /// <summary>Symmetric seventh-order transition with three zero endpoint derivatives.</summary>
+    SmoothShoulder = 16
+}
 public enum EasingDirection { In, Out, InOut }
 
 /// <summary>Normalized transitions. Sine and Cosine remain distinct presets with shared mathematics.</summary>
@@ -23,6 +60,19 @@ public sealed class EasingFunction : IScalarFunction
         : this(new KernelEasing((KernelEasingKind)kind, (KernelEasingDirection)direction, holdStart, holdEnd, holdValue)) { }
 
     private EasingFunction(KernelEasing kernel) => Kernel = kernel;
+
+    /// <summary>Creates a continuously normalized exponential with rate in [0,64]. Zero is linear.</summary>
+    public static EasingFunction Exponential(double rate = MathFunction.DefaultExponentialRate, EasingDirection direction = EasingDirection.In) =>
+        new((KernelEasing)MathFunction.Exponential(rate, (MathEasingDirection)direction).Kernel);
+
+    /// <summary>Creates a Back transition with overshoot coefficient in [0,64].</summary>
+    public static EasingFunction Back(double overshoot = MathFunction.DefaultBackOvershoot, EasingDirection direction = EasingDirection.In) =>
+        new((KernelEasing)MathFunction.Back(overshoot, (MathEasingDirection)direction).Kernel);
+
+    /// <summary>Creates a normalized damped cosine with damping and period in [1/64,64] in normalized branch units.</summary>
+    public static EasingFunction Elastic(double damping = MathFunction.DefaultExponentialRate, double period = MathFunction.DefaultElasticPeriod,
+        EasingDirection direction = EasingDirection.Out) =>
+        new((KernelEasing)MathFunction.Elastic(damping, period, (MathEasingDirection)direction).Kernel);
 
     public static EasingFunction Custom(Func<double, EvaluationSide, ScalarJet> function,
         EasingDirection direction = EasingDirection.In, IEnumerable<double>? breakpoints = null)

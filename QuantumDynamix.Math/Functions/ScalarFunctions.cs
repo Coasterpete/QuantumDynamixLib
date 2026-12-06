@@ -83,11 +83,14 @@ public sealed class CustomFunction : IScalarFunction
 
 internal sealed class ScalarFunctionBridge(IScalarFunction function) : IKernelFunction
 {
+    internal IScalarFunction Source => function;
+
     internal static IKernelFunction Wrap(IScalarFunction function) => function switch
     {
         CustomFunction custom => custom.Kernel,
         EasingFunction easing => easing.Kernel,
         RiseHoldFallEnvelope envelope => envelope.Kernel,
+        ScalarFunction scalar => scalar.Kernel,
         Timelines.FunctionSegment segment => segment.Kernel,
         Timelines.ScalarTimeline timeline => timeline.Kernel,
         _ => new ScalarFunctionBridge(function)

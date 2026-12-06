@@ -48,6 +48,34 @@ internal readonly record struct KernelJet
     internal KernelJet WithValue(double value) => new(value, first, second, third, DerivativeOrder);
 
     internal KernelJet LimitOrder(int order) => new(Value, first, second, third, System.Math.Min(order, DerivativeOrder));
+
+    internal static KernelJet Available(double value, double d1, double d2, double d3, int maximumOrder = 3)
+    {
+        if (!double.IsFinite(value)) { throw new ArithmeticException("The function value exceeds finite FP64 range."); }
+        if (maximumOrder == 0 || !double.IsFinite(d1)) { return new(value, derivativeOrder: 0); }
+        if (maximumOrder == 1 || !double.IsFinite(d2)) { return new(value, d1, derivativeOrder: 1); }
+        if (maximumOrder == 2 || !double.IsFinite(d3)) { return new(value, d1, d2, derivativeOrder: 2); }
+        return new(value, d1, d2, d3);
+    }
+
+    internal KernelJet TransformAvailable(double offset, double amplitude, double argumentScale)
+    {
+        if (amplitude == 0) { return new(offset); }
+        return Available(Math.FusedMultiplyAdd(amplitude, Value, offset),
+            Scale(first, 1), Scale(second, 2), Scale(third, 3), DerivativeOrder);
+
+        double Scale(double derivative, int order)
+        {
+            if (derivative == 0) { return 0; }
+            int amplitudeExponent = Math.ILogB(amplitude);
+            int argumentExponent = Math.ILogB(argumentScale);
+            int derivativeExponent = Math.ILogB(derivative);
+            double factor = Math.ScaleB(argumentScale, -argumentExponent);
+            double product = Math.ScaleB(amplitude, -amplitudeExponent) * Math.ScaleB(derivative, -derivativeExponent);
+            for (int i = 0; i < order; i++) { product *= factor; }
+            return Math.ScaleB(product, amplitudeExponent + derivativeExponent + order * argumentExponent);
+        }
+    }
 }
 
 /// <summary>A pure scalar function. Breakpoints identify possible changes in derivative continuity.</summary>
@@ -104,6 +132,13 @@ internal static class BreakpointMapping
 
 internal static class ScalarCheck
 {
+    internal static KernelSide Reverse(KernelSide side) => side switch
+    {
+        KernelSide.Left => KernelSide.Right,
+        KernelSide.Right => KernelSide.Left,
+        _ => KernelSide.Automatic
+    };
+
     internal static void Finite(double value, string name)
     {
         if (!double.IsFinite(value)) { throw new ArgumentOutOfRangeException(name, "Value must be finite."); }
