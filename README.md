@@ -8,16 +8,27 @@ provide the engineering DLL, a companion mathematics DLL, and XML API
 documentation.
 
 **QUANTUM DYNAMIX** is a separate planned desktop application. It will consume
-the compiled SDK through its public APIs and own the editor, rendering,
-interaction, and project workflows.
+the compiled SDK through its public APIs. The application will own the Avalonia
+editor and project workflows and coordinate separate scripting, rendering and audio
+components. CPU binary64 remains authoritative for engineering calculations.
+[Future architecture](docs/FutureArchitecture.md)
 
 ## Current development source
 
-The `main` branch includes the expanded scalar functions, analytic derivatives
-through third order, and conservative range diagnostics. This source was
-qualified with 759 tests in Debug and Release. The local companion package is
-`QuantumDynamix.Mathematics 0.1.1-functions.1` with assembly version `0.1.0.0`.
-[Mathematical functions](docs/MathematicalFunctions.md) · [SDK programming handbook source](docs/SDKProgrammingHandbook.md) · [ProjectPD mathematics handoff](docs/ProjectPDMathematicsHandoff.md)
+The committed mathematical function expansion at `34ffcdd` adds analytic
+derivatives through third order, composed profiles, and conservative range
+diagnostics. Its recorded Debug and Release suites passed 759 cases. Its local
+companion package, `QuantumDynamix.Mathematics 0.1.1-functions.1`, retains assembly
+version `0.1.0.0`. [Mathematical functions](docs/MathematicalFunctions.md) · [ProjectPD mathematics handoff](docs/ProjectPDMathematicsHandoff.md)
+
+The local Beta checkpoint adds public windowed FVD preview, directed track and
+route geometry, an independent simulation clock, accepted engineering records,
+parameterized loads, and frozen Coulomb verification. The recorded Level A/B
+two-train operating fixture passed with matching accepted records across
+offline and paced runs. The Level C regression suite checks reduced certificates
+and preserves unresolved outcomes. Both representative 24-wheel payloads stop
+at the first production Coulomb step, and the two 36 m runs remain open. Alpha 3
+remains the published SDK. [Checkpoint and evidence](docs/BetaCheckpoint.md) · [Capability matrix](docs/EngineeringCapabilityMatrix.md) · [SDK programming handbook](docs/SDKProgrammingHandbook.md)
 
 ## Published Alpha 3 SDK
 
@@ -264,15 +275,13 @@ Reconstruction `WorkUsed` stayed at **4,320,117** across all four steps.
 The report records the numerical comparisons and timing ranges.
 [M3.3 Phase 2 benchmark report](docs/M3.3Phase2Benchmark.md)
 
-## Provisional SDK roadmap
+## SDK roadmap
 
-- **Alpha 1 — Computational Performance Foundation**
-- **Alpha 2 — Advanced Computational Geometry**
-- **Alpha 3 — Consolidated Rapid Engineering Development**
-- **Beta — Tentative integration, performance optimization, broader physical validation, and stabilization**
-- **1.0.0 — Stable SDK, subject to maturity**
+- **Published Alpha 1, Alpha 2 and Alpha 3.** Computational performance, advanced geometry, and consolidated engineering foundations.
+- **Local Beta development.** Retain the scoped Level A/B operating qualification. Resolve and bound the representative frozen Level C entrance, then qualify continuous contact coverage and both 36 m payload traces at the approved steps. Repeat release compatibility and representative performance checks on the candidate pair. [Engineering roadmap](docs/EngineeringGapAnalysis.md#recommended-implementation-sequence)
+- **Proposed 1.0.0 direction.** Define a stable supported engineering envelope, document API and schema compatibility and numerical failure behavior, and tie verification and any physical accuracy claims to evidence. Final scope and timing remain open. [Verification and validation](docs/EngineeringGapAnalysis.md#verification-strategy)
 
-Production GPU integration requires separate approval. Future release timing is provisional.
+The optional seeded arc-length experiments and standalone GPU probes carry their own measured scope. The planned Zenith.NET renderer, scripting runtime and audio engine are separate future work. [GPU probe results](docs/Alpha3ZenithComputeFeasibility.md) · [Future architecture](docs/FutureArchitecture.md)
 
 ### Alpha 2 limits
 

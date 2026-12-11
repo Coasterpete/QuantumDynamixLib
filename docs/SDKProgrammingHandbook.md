@@ -35,6 +35,93 @@ Console.WriteLine($"Backward error {solved.BackwardError:E3}");
 
 The solution is (1, 2). The square brackets in [6, 7] create the two elements read as the right-hand side. The matrix and right-hand side must use compatible scales and units. [Numerical solver guide](Alpha3NumericalSolvers.md)
 
+## Windowed force-vector preview
+
+Create one `FvdPreviewSession` per editing lineage. Construct a `HeartlineReconstructionRequest` with the current regions, motion and bank inputs. Submit increasing revisions with a window in local heartline metres and a work limit. The SDK owns its checkpoints and uses unchanged inputs to reuse accepted history. A callback shared by multiple results must keep its captures immutable for those results' lifetimes.
+
+```csharp
+var submission = new FvdPreviewRequest(revision, request, settings,
+    new FvdPreviewWindow(300, 400), workLimit: 100_000_000);
+FvdPreviewResult result = previewSession.Submit(submission, cancellationToken);
+if (result.Coverage is { } coverage &&
+    result.TryEvaluate(coverage.Window.StartMetres, EvaluationSide.Right, out var sample)
+        == FvdPreviewQueryStatus.Sampled)
+{
+    Console.WriteLine(sample.BankedFrame.Position);
+}
+```
+
+`Current` can retain an earlier revision after a cancelled, invalid or failed submission. A budget-limited result may publish a shorter accepted prefix. Use the result's `Revision`, `Coverage`, and endpoint flags for display and retain the outcome of each query. Use a separate full reconstruction and `FitToTrack` when the workflow needs a forward-verified spline.
+
+### Composed-profile performance fixture
+
+The 600 m fixture has six 100 m regions and 20 m/s forward speed. Each region uses the normalized coordinate `u`, also expressible over five authored seconds. Let `b(u) = 256 u^4 (1-u)^4`. The two transverse inputs are banked **coordinate accelerations** in m/s². Lateral is `4 (2u-1) b(u) + edit b(u)` and vertical is `2 b(u)`. The tangential acceleration is zero. Bank in radians is `beta = 0.15 (2u-1) b(u)`. The unbanked left and up vectors `L` and `U` rotate to `Lb = cos(beta) L + sin(beta) U` and `Ub = -sin(beta) L + cos(beta) U`. In world axes the coordinate acceleration is `a = Lb * aL + Ub * aU`. Reconstruction uses this prescribed acceleration directly. For a specific-force comparison, use world gravity `g = (0, 0, -9.81) m/s²`, form `a - g`, and resolve it in the same banked forward/left/up axes. This transformation accounts for both gravity and bank.
+
+The DLL-only runner edits early, middle and late windows with alternating `edit` values of 0.005 and 0.010 m/s². The 50 ms p95 objective covers request construction, public submission, and materialization of 401 samples per window. The CSV reports reconstruction time separately. For a full verified fit, it reports reconstruction, spline fitting outside the forward verification scopes, independent forward verification, and complete consumer latency. Fit verification timings use the `QuantumDynamix.FVD` activity `VerifyFittedHeartline`. Collect warm counts, failures, work, cumulative managed allocation and process peak working set alongside latency. [DLL-only runner](../tools/BetaQualification/Program.cs)
+
+On the opt-in analytic distance path, recognized built-in constant acceleration uses the existing squared-speed and elapsed-time enclosures. With local distance `h`, the identity `v1² = v0² + 2 a h` yields `dt = 2 h / (v0 + v1)` for positive endpoint speeds. The time preview may reuse the result of the original two zero integrals for a built-in positive-zero acceleration after checking the panel domain, tolerances and available budget. It charges both panels. Authored callbacks and unsupported panels retain the regular quadrature. [Distance primitive](../QuantumDynamix.Track/AffineAccelerationPrimitive.cs) · [Preview work](../QuantumDynamix.Track/TrajectoryWork.cs)
+
+The local Windows x64 run on .NET 10.0.15 compared the staged pair with the prior 779-case development pair. Both completed 100 warm edits per window and domain and returned all 401 samples per edit. Values below are p95 in milliseconds. Earlier comparable runs showed host timing variation, especially for time-authored windows. The 50 ms objective remains open for middle and late windows in this run.
+
+| Authoring domain and window | Reference reconstruction | Candidate reconstruction | Reference consumer ready | Candidate consumer ready |
+| --- | ---: | ---: | ---: | ---: |
+| Distance, 0–100 m | 264.08 | 35.39 | 267.73 | 35.78 |
+| Distance, 300–400 m | 294.16 | 50.88 | 305.59 | 54.34 |
+| Distance, 500–600 m | 319.99 | 53.09 | 326.49 | 56.23 |
+| Time, 0–100 m | 74.32 | 25.65 | 76.22 | 26.43 |
+| Time, 300–400 m | 142.91 | 81.67 | 146.59 | 85.68 |
+| Time, 500–600 m | 172.53 | 89.87 | 176.80 | 96.26 |
+
+The late-window maximum managed allocation per warm edit fell from 152.22 MB to 26.28 MB for distance and from 56.99 MB to 29.94 MB for time. Maximum charged work in that window fell from 8,028,374 to 571,958 for distance and remained at 2,584,456 for time. In the four processes, the largest observed working set was 185.94 MB for the reference and 175.49 MB for the candidate.
+
+The separate full 600 m verified-fit measurement is one invocation per pair and domain. Values are milliseconds.
+
+| Domain and SDK | Reconstruction | Fitting | Independent forward verification | Complete consumer |
+| --- | ---: | ---: | ---: | ---: |
+| Distance, reference | 1,529.79 | 301.40 | 510.77 | 2,341.98 |
+| Distance, candidate | 470.39 | 291.32 | 444.96 | 1,206.70 |
+| Time, reference | 522.88 | 277.17 | 465.43 | 1,265.50 |
+| Time, candidate | 575.54 | 311.28 | 454.20 | 1,341.05 |
+
+The subsequent run used the 802-case DLL pair as the reference. An implicit built-in time edit can now reuse the prepared incoming piece at the edited region boundary when the longitudinal trajectory, banking, axis pins and incoming target still match. The session reevaluates the outgoing side. Revisions using caller-supplied callbacks retain their prior reuse rule. Tests compare all 401 consumer samples with a fresh window, including a mapped boundary with nonzero acceleration. [Time-edit tests](../QuantumDynamix.Tests/HeartlinePreviewTests.cs)
+
+The instrumented 802 baseline counted 21,566 consumer sample calls in the time run, including the fit and verification work. Their inclusive time was 186 ms across the workload. Reconstructing frames and displacement used 4,188 ms inclusive, with 2,035 ms in target evaluations and 1,370 ms in station/motion mapping nested under those calls. The 100 m of repeated upstream integration in each later time window was the first target. The shared displacement panel already reuses node values. The measured data does not support changing its numerical rule or the sample count. [Instrumentation runner](../tools/Alpha3Qualification/profile_engineering.py)
+
+The first matched 600-edit run after the change completed every warm window and sample. Millisecond p95 values are shown below. Distance work was unchanged and distance timing varied on the shared host.
+
+| Domain and window | 802 reference reconstruction | Candidate reconstruction | 802 reference consumer ready | Candidate consumer ready |
+| --- | ---: | ---: | ---: | ---: |
+| Distance, 0–100 m | 23.25 | 38.30 | 23.55 | 38.74 |
+| Distance, 300–400 m | 25.94 | 48.85 | 27.93 | 53.29 |
+| Distance, 500–600 m | 48.02 | 62.95 | 51.24 | 67.54 |
+| Time, 0–100 m | 36.09 | 34.46 | 37.11 | 35.21 |
+| Time, 300–400 m | 90.33 | 47.12 | 96.03 | 52.85 |
+| Time, 500–600 m | 94.94 | 58.30 | 98.71 | 62.01 |
+
+The late time window resumed at 500 m instead of 400 m. Its first warm edit's work decreased from 2,584,456 to 1,397,305, and the maximum allocation across warm edits decreased from 29.95 MB to 19.08 MB. The middle window resumed at 300 m instead of 200 m, reducing the first warm edit's work from 2,317,098 to 1,196,070. Both middle and late time windows remain above the 50 ms objective in this run.
+
+Seven warm fits per pair and domain were measured after a cold invocation. These are phase medians in milliseconds. The time consumer measurements overlap substantially, with ranges of 533–1,267 ms for the reference and 537–1,072 ms for the candidate.
+
+| Domain and SDK | Reconstruction | Fitting | Independent forward verification | Complete consumer |
+| --- | ---: | ---: | ---: | ---: |
+| Distance, 802 reference | 230.64 | 73.38 | 173.21 | 473.97 |
+| Distance, candidate | 232.40 | 66.68 | 176.00 | 472.77 |
+| Time, 802 reference | 300.58 | 93.91 | 351.41 | 759.58 |
+| Time, candidate | 307.11 | 96.52 | 343.39 | 791.97 |
+
+A second run reversed the pair order and completed another 600 warm window edits per pair. The middle and late time consumer p95 values were 52.49 and 61.74 ms, compared with 104.92 and 126.64 ms for the 802 reference. Distance p95 values were 37.20, 62.27 and 63.90 ms, compared with 37.98, 58.65 and 67.37 ms with identical charged work. The middle and late windows in either domain remain above 50 ms in that run.
+
+The matched timing record identifies the measured DLLs by hash. The candidate used here precedes the final frozen Coulomb verification build. Its SDK source checksums match the final staged SDK except for `FrozenCoulombRoot.cs`. [Benchmark artifact provenance](BetaCheckpoint.md#retained-evidence)
+
+The reversed-order fit run repeated seven warm fits per mode. Values are phase medians in milliseconds. Distance full-fit medians differed by less than 2 ms in each run. Time full-fit medians were about 4% higher in the first candidate run and 6% higher in the reversed-order run. The absolute times and phase spread vary with the host, so these results leave a possible small full-fit regression open.
+
+| Domain and SDK | Reconstruction | Fitting | Independent forward verification | Complete consumer |
+| --- | ---: | ---: | ---: | ---: |
+| Distance, 802 reference | 235.29 | 67.16 | 171.43 | 470.56 |
+| Distance, candidate | 233.77 | 67.04 | 177.63 | 472.24 |
+| Time, 802 reference | 307.13 | 75.94 | 282.80 | 758.85 |
+| Time, candidate | 346.98 | 96.35 | 346.47 | 805.14 |
+
 ## Inverse force-vector design and hybrid regions
 
 Inverse reconstruction solves for geometry from a requested rider-local specific force and an initial pose and speed. With rider rotation R mapping local vectors to world coordinates, coordinate acceleration equals gravity plus R times the local specific force. Positive bank uses the right-hand rule about the forward axis. Coordinate acceleration changes speed through its tangential component. Curvature comes from the perpendicular component divided by speed squared.
@@ -93,6 +180,14 @@ Console.WriteLine($"{result.Variables[0]:F4}, {result.Variables[1]:F4}");
 ~~~
 
 Track closure builds the candidate from adjustable parameters and compares the actual end states. Re-evaluate the position, frame, curvature, and motion residuals and any external hard constraint. A local solver may return a feasible candidate before it converges. A search can also finish with unresolved feasibility. Apply a verified candidate explicitly in your authoring code. [Closure API and independent checks](Alpha3InverseFvd.md)
+
+## Fixed-load and device models
+
+`FixedPassengerLoads.Combine` computes total mass and the center in the original car datum. It rotates each supplied centroidal inertia into car axes and adds the parallel-axis term about the loaded center. Pass a zero passenger inertia for a point mass. Use `ToCenterRelative` for each attachment point when initializing the loaded rigid body.
+
+For `ParameterizedLoads.AerodynamicDrag`, provide a COM-relative application point in body metres and the world-space air velocity and density there. With world body-point velocity `vPoint`, world air velocity `vAir`, density `rho`, drag coefficient `Cd` and reference area `A`, the world force is **`F = -0.5 * rho * Cd * A * |vPoint - vAir| * (vPoint - vAir)`**. Compute the body-point velocity from COM translation plus `omega × arm`, and the COM moment from `arm × F`. The result reports power in the world and air-relative frames. Air-relative drag dissipates energy, while a tailwind can do positive world work on the body.
+
+Use `RollingResistance` with a declared contact normal load and a coefficient curve versus speed. For a rotating wheel, apply the equivalent resisting torque using the effective rolling radius. Apply `BearingResistance` as opposite torques to the wheel and carrier from their signed relative rate. Keep rolling, bearing and contact slip work separately attributed. `TrackDeviceForceLaws` supplies a speed-magnitude magnetic brake, signed force limits, and a finite directional hold at a localized zero-speed event. Existing direct-request devices retain their original force profile behavior. All example parameters are fixture assumptions.
 
 ## Custom track devices and Level A motion
 
@@ -208,6 +303,8 @@ Console.WriteLine(step.ContactImpulses[0].AverageForce);
 
 This example uses one wheel on a flat stationary patch. The 20 N downward force produces 0.2 N·s of normal impulse over the 0.01 s step. A tangential impulse opposes the initial slip and spins the wheel. Refine the step and inspect the contact diagnostics for the configuration being studied.
 
+Use `CertifyCoulombImpulse` to check the frozen impulse problem at a supplied pose. `ProvenUniqueMotion` establishes one exact velocity for the supplied rows. `BoundedMotion` carries a verified witness and maximum linear and angular velocity deviations that include publication rounding. A verified sliding root can be irrational and is enclosed outward. `MateriallyNonuniqueMotion` reports two verified solutions with motion separated beyond tolerance. The whole-system linear contact impulse is optional and has a separate bound. The call reports indeterminate individual reactions only where supported by evidence. On an unresolved or materially nonunique result, retain the accepted pose and velocity. A time-advancing caller also needs conservative coverage of candidate contacts and event order throughout the interval. [Certificate and limits](BetaLevelCVerification.md#approved-frozen-coulomb-certificate)
+
 ## Axial suspension
 
 ~~~csharp
@@ -273,7 +370,17 @@ Console.WriteLine($"{result.Status} at {result.Witness?.TimeSeconds:F2} s");
 
 The continuous result concerns the supplied shape and motion model. Use conservative physical sweep bounds before making claims about clearances to a real track envelope. The broad-phase index accepts caller-owned destination buffers and reports when more IDs exist than fit in the buffer.
 
+## Independent clock and accepted records
+
+`EngineeringSimulationClock<TState>` takes an immutable model checkpoint and a deterministic step function. The model localizes physical and scheduled events and returns an `AcceptedStepRecord` or an unresolved result. Use `AdvanceTo` for an explicit terminal simulation time. For display pacing, convert elapsed wall time to a simulation horizon and pass it to `AdvancePacedThrough`, which advances complete nominal intervals. Different presentation cadences then preserve the numerical step sequence. `Pause` and `Resume` retain accepted model state and its pending inputs. A recording buffer at capacity reports `RecordingBackpressure` before running another trial. Keep each dequeued batch until the external recorder confirms its write. A presentation consumer can read `Latest` independently and skip intermediate batches.
+
+`EngineeringSnapshot` and `EngineeringEvent` are typed, immutable data for live consumers. `EngineeringRecordJson` is an optional versioned JSON Lines interchange. Record the header with the model and solver IDs and datum. Write one accepted step per line. `Valid` zero and `Unavailable`, `Unresolved`, or `Indeterminate` are distinct. Point snapshots use post-event values. A contact force at a point in time and a step-average force in newtons have separate fields. An impulse in newton-seconds spans its step's `(start, end]` interval. Preserve events as discrete boundaries when displaying or resampling. [Engineering records](../QuantumDynamix.Telemetry/EngineeringRecords.cs)
+
+`AcceptedStepRecord.ContactResultants` carries interval resultants for groups defined in the run's model metadata. Linear impulse, angular impulse about the declared world datum, and average force each have their own validity. A verified whole-train resultant can appear alongside `Indeterminate` individual wheel reactions. Keep unavailable angular impulse or force channels unset. Older accepted-step JSON with no group resultants reads as an empty list. [Record contract](../QuantumDynamix.Telemetry/EngineeringRecords.cs)
+
 ## Ride operations
+
+Bind each physical `RideEdge` to a `DirectedTrackGeometry` and a heartline interval on a geometry revision. Use `RailJunction.Validate` with explicit rail correspondence and material sides at a fixed seam. `ValidateDock` also checks the accepted assembly pose and settled lock. `GeometryBackedRoute.Locate` returns the visit, directed metres, and original heartline station. `Footprint` maps a train's rear and front to the physical-edge intervals consumed by ride operations. At a seam, use `EvaluationSide.Left` for the incoming visit and `Right` for the outgoing one. Use `CreateSpineDistanceMap` and `CreateRailDistanceMap` on `RailGeometry` for the separate spine and rail arc lengths.
 
 A ride graph uses directed traversals of edge geometry. Store a train as its physical occupied spans, which can cover several edges. Use timestamp and order together as an event identity. Replay provides route reservations, block occupancy, dispatch history, and explicit outcomes for conflicts and unknown occupancy. Docking requirements govern connections across a moving-track assembly.
 
