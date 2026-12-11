@@ -86,6 +86,7 @@ public readonly record struct ContactStepDiagnostics(int ActiveSetIterations, in
 
 public sealed class ContactStepResult
 {
+    internal bool ReactionRankResolved { get; }
     public MultibodyState State { get; }
     /// <summary>Geometry at the impulse solve (start configuration), not relocated endpoint impulses.</summary>
     public ReadOnlyCollection<WheelRailContactImpulse> ContactImpulses { get; }
@@ -99,7 +100,7 @@ public sealed class ContactStepResult
 
     internal ContactStepResult(MultibodyState state, WheelRailContactImpulse[] contacts,
         WheelRailContactSample[] accepted, SphericalJointImpulse[] joints, RevoluteJointImpulse[] revoluteJoints, RigidBodyLoads[] averageLoads,
-        BodyProjectionCorrection[] corrections, ContactStepDiagnostics diagnostics)
+        BodyProjectionCorrection[] corrections, ContactStepDiagnostics diagnostics, bool reactionRankResolved = true)
     {
         State = state;
         ContactImpulses = Array.AsReadOnly(contacts);
@@ -109,5 +110,77 @@ public sealed class ContactStepResult
         AverageConstraintLoads = Array.AsReadOnly(averageLoads);
         NumericalCorrections = Array.AsReadOnly(corrections);
         Diagnostics = diagnostics;
+        ReactionRankResolved = reactionRankResolved;
+    }
+}
+
+/// <summary>Frictionless motion and invariant whole-system contact impulse from a discrete step.</summary>
+/// <remarks>The mass-metric velocity projection is strictly convex when the feasible set is nonempty.
+/// The joint and wheel reactions that produce it can be nonunique. Individual results are available only
+/// when their tight-row rank resolves. The reported total excludes numerical endpoint corrections.</remarks>
+public sealed class FrictionlessContactMotionStep
+{
+    private readonly ContactStepResult step;
+
+    internal FrictionlessContactMotionStep(ContactStepResult step, Vector3d worldMomentDatum)
+    {
+        this.step = step;
+        WorldMomentDatum = worldMomentDatum;
+        Vector3d total = default;
+        Vector3d moment = default;
+        foreach (var impulse in step.ContactImpulses)
+        {
+            total += impulse.WorldImpulse;
+            moment += Vector3d.Cross(impulse.Geometry.WheelPoint - worldMomentDatum, impulse.WorldImpulse);
+        }
+        WorldContactImpulse = total;
+        WorldContactAngularImpulse = moment;
+    }
+
+    public MultibodyState State => step.State;
+    public ReadOnlyCollection<WheelRailContactSample> AcceptedContacts => step.AcceptedContacts;
+    public ReadOnlyCollection<BodyProjectionCorrection> NumericalCorrections => step.NumericalCorrections;
+    public ContactStepDiagnostics Diagnostics => step.Diagnostics;
+    /// <summary>Individual contact and joint reactions, or null when redundant or unresolved.</summary>
+    public ContactStepResult? ResolvedReactions => step.ReactionRankResolved ? step : null;
+    /// <summary>Whole-system world contact impulse in N*s.</summary>
+    public Vector3d WorldContactImpulse { get; }
+    /// <summary>Whole-system contact angular impulse about the world datum, in N*m*s.</summary>
+    public Vector3d WorldContactAngularImpulse { get; }
+    public Vector3d WorldMomentDatum { get; }
+}
+
+/// <summary>Outcome of an all-solutions check for a frozen rigid Coulomb impulse problem.</summary>
+public enum CoulombImpulseStatus { ProvenUniqueMotion, BoundedMotion, UnresolvedMotion, UnresolvedCoverage, NumericalFailure, MateriallyNonuniqueMotion }
+
+/// <summary>Evidence about individual contact reactions. A valid resultant does not imply individual identifiability.</summary>
+public enum CoulombReactionEvidence { Unresolved, Indeterminate }
+
+/// <summary>Certified frozen-row velocity and whole-system linear contact impulse, where resolved.</summary>
+/// <remarks>An impulse certificate has fixed poses. Continuous travel, event order, and global candidate
+/// completeness require separate evidence before advancing simulation. No per-wheel impulse is selected.</remarks>
+public sealed class CoulombImpulseCertificate
+{
+    public CoulombImpulseStatus Status { get; }
+    public MultibodyState? PostImpulseVelocityState { get; }
+    public Vector3d? WorldContactImpulse { get; }
+    /// <summary>Maximum position-independent velocity deviation in m/s, including binary64 publication error.</summary>
+    public double? MaximumLinearVelocityDeviation { get; }
+    /// <summary>Maximum body angular velocity deviation in rad/s, including binary64 publication error.</summary>
+    public double? MaximumAngularVelocityDeviation { get; }
+    /// <summary>Whole-system impulse radius about the published vector, in N*s, when identified.</summary>
+    public double? WorldContactImpulseUncertainty { get; }
+    public CoulombReactionEvidence ReactionEvidence { get; }
+    public int VerificationWorkUsed { get; }
+    public string? Diagnostic { get; }
+
+    internal CoulombImpulseCertificate(CoulombImpulseStatus status, int work, string? diagnostic = null,
+        MultibodyState? state = null, Vector3d? resultant = null, CoulombReactionEvidence reactions = CoulombReactionEvidence.Unresolved,
+        double? linearDeviation = null, double? angularDeviation = null, double? impulseUncertainty = null)
+    {
+        (Status, VerificationWorkUsed, Diagnostic, PostImpulseVelocityState, WorldContactImpulse, ReactionEvidence) =
+            (status, work, diagnostic, state, resultant, reactions);
+        (MaximumLinearVelocityDeviation, MaximumAngularVelocityDeviation, WorldContactImpulseUncertainty) =
+            (linearDeviation, angularDeviation, impulseUncertainty);
     }
 }

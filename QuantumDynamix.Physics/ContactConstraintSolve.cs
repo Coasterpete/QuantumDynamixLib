@@ -20,11 +20,13 @@ internal sealed class ContactConstraintSolve
     internal double LinearError { get; }
     internal double MomentumError { get; }
     internal double MinimumPivot { get; }
+    internal bool ReactionRankResolved { get; }
 
     internal ContactConstraintSolve(MultibodySystem system, double[,] rows, int equalities, double[] lower,
         double[] free, ContactSolverSettings settings, double feasibilityTolerance, double dualTolerance,
         string stage, bool checkReactionRank = false, bool[]? angularRows = null,
-        double angularFeasibilityTolerance = 0, bool positionCorrection = false, PreparedMatrix? prepared = null)
+        double angularFeasibilityTolerance = 0, bool positionCorrection = false, PreparedMatrix? prepared = null,
+        bool retainMotionWithUnresolvedReactions = false)
     {
         int count = rows.GetLength(0);
         int dimension = free.Length;
@@ -155,7 +157,20 @@ internal sealed class ContactConstraintSolve
         }
         // A conservative rank policy: every tight potential support must be independently resolved.
         // Do not publish an arbitrary basis-dependent distribution among redundant rigid contacts.
-        if (checkReactionRank) { Factor(tight.AsSpan(0, tightCount)); }
+        if (checkReactionRank)
+        {
+            try
+            {
+                Factor(tight.AsSpan(0, tightCount));
+                ReactionRankResolved = true;
+            }
+            catch (ContactSolveException error) when (retainMotionWithUnresolvedReactions
+                && error.Failure == ContactSolveFailure.IndeterminateReactions)
+            {
+                // The working set already established admissible primal motion. The separate
+                // rank check controls publication of multipliers over all tight rows.
+            }
+        }
         double momentumError = 0;
         for (int body = 0; body < system.Bodies.Count; body++)
         {

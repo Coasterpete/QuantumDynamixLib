@@ -98,6 +98,32 @@ internal sealed class TrajectoryWork(ProfileDomain domain, int maximumDepth, int
         Used += 15;
     }
 
+    internal bool TryZeroTimePreviewPanels(in TrajectoryPanel panel, double end, double velocityTolerance, double stationTolerance,
+        out QuadratureResult zero)
+    {
+        zero = default;
+        const int charge = 2 * GaussKronrod.PanelSize;
+        if (preview is not { Remaining: >= charge } || Remaining < charge || !panel.Binding.UsesRejectBoundary
+            || panel.Segment is not ScalarFunction { Kernel: KernelConstant constant }
+            || BitConverter.DoubleToInt64Bits(constant.Value) != 0 || !(end > panel.Start)
+            || !double.IsFinite(velocityTolerance) || !(velocityTolerance > 0)
+            || !double.IsFinite(stationTolerance) || !(stationTolerance > 0))
+        { return false; }
+
+        Span<double> nodes = stackalloc double[GaussKronrod.PanelSize];
+        GaussKronrod.PanelNodes(panel.Start, end, nodes);
+        foreach (double node in nodes)
+        {
+            if (!(node > panel.Start && node < end)) { return false; }
+        }
+        // Both original first panels sample only +0. Preserve their result and work charge.
+        // No authored callback or nontrivial quadrature is skipped by this preview-only path.
+        preview.Charge(charge);
+        Used += charge;
+        zero = new(0, 0, GaussKronrod.PanelSize, 1);
+        return true;
+    }
+
     internal bool TryIntegrateZeroAccelerationClock(TrajectoryPanel panel, double end, double timeTolerance,
         double squaredSpeedTolerance, double inverseSpeed, out QuadratureResult result)
     {

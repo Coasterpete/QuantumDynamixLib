@@ -70,6 +70,23 @@ public sealed class DynamicClearanceTests
         Assert.AreEqual("near", index.GetMotion(ids[0])!.Id);
     }
 
+    [TestMethod]
+    [DataRow(0.15, ClearanceStatus.DetectedInterference)]
+    [DataRow(0.2, ClearanceStatus.PossibleInterference)]
+    [DataRow(0.35, ClearanceStatus.ResolvedClear)]
+    public void ApprovedContinuousPassUsesAnalyticalMidIntervalSeparation(double offset, ClearanceStatus status)
+    {
+        var sphere = ClearanceEnvelope.Sphere(0.10);
+        var moving = new ClearanceMotion("moving", sphere, [new(0, new(-1, offset, 0)), new(1, new(1, offset, 0))]);
+        var stationary = new ClearanceMotion("fixed", sphere, [new(0, default), new(1, default)]);
+        var result = DynamicClearance.Screen(moving, stationary, new(0, 1), new(0.01, 0, 1e-8), 1e-6);
+        Assert.AreEqual(status, result.Status);
+        if (status == ClearanceStatus.DetectedInterference)
+        {
+            Assert.AreEqual(0.5, result.Witness!.Value.TimeSeconds, 1e-10);
+        }
+    }
+
     private static ClearanceMotion Fixed(string id, Vector3d point) =>
         new(id, ClearanceEnvelope.Sphere(0.25), [new(0, point), new(2, point)]);
 }

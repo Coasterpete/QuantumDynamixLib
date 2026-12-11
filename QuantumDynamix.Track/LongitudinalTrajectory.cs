@@ -132,9 +132,18 @@ public sealed partial class LongitudinalTrajectory
         {
             double span = end - panel.Start;
             double fraction = span / duration;
-            QuadratureResult velocityChange = work.Integrate(panel, end, velocityQuadratureBudget * fraction, AccelerationAt);
-            QuadratureResult displacement = work.Integrate(panel, end, Settings.StationAbsoluteToleranceMetres / 4 * fraction,
-                coordinate => (end - coordinate) * AccelerationAt(coordinate));
+            double velocityTolerance = velocityQuadratureBudget * fraction;
+            double stationTolerance = Settings.StationAbsoluteToleranceMetres / 4 * fraction;
+            QuadratureResult velocityChange, displacement;
+            if (work.TryZeroTimePreviewPanels(in panel, end, velocityTolerance, stationTolerance, out var zero))
+            {
+                velocityChange = displacement = zero;
+            }
+            else
+            {
+                velocityChange = work.Integrate(panel, end, velocityTolerance, AccelerationAt);
+                displacement = work.Integrate(panel, end, stationTolerance, coordinate => (end - coordinate) * AccelerationAt(coordinate));
+            }
 
             double drift = span * prefix.Velocity.Value;
             Accumulated velocity = prefix.Velocity.Add(velocityChange.Value);

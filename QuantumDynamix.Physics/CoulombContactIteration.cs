@@ -48,9 +48,7 @@ internal static class CoulombContactIteration
             RigidBodyState body = state.Bodies[contact.BodyIndex];
             Vector3d normal = contact.Normal;
             arms[i] = contact.WheelPoint - body.Pose.Position;
-            Vector3d basis = System.Math.Abs(normal.X) <= 0.75 ? Vector3d.UnitX : Vector3d.UnitY;
-            Vector3d one = Vector3d.Cross(normal, basis).Normalized();
-            Vector3d two = Vector3d.Cross(normal, one).Normalized();
+            (Vector3d one, Vector3d two) = TangentAxes(normal);
             axes[i] = (one, two);
             RigidBodyMassProperties mass = dynamics.Bodies[contact.BodyIndex];
             Vector3d angularOne = body.Pose.InverseTransformDirection(Vector3d.Cross(arms[i], one));
@@ -186,4 +184,11 @@ internal static class CoulombContactIteration
 
     private static Vector3d ProjectTangent(Vector3d vector, Vector3d normal) =>
         vector - normal * Vector3d.Dot(vector, normal);
+
+    internal static (Vector3d First, Vector3d Second) TangentAxes(Vector3d normal)
+    {
+        Vector3d basis = System.Math.Abs(normal.X) <= 0.75 ? Vector3d.UnitX : Vector3d.UnitY;
+        Vector3d one = Vector3d.Cross(normal, basis).Normalized();
+        return (one, Vector3d.Cross(normal, one).Normalized());
+    }
 }

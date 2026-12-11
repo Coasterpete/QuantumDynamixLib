@@ -32,6 +32,12 @@ PREVIEW = [
     ("FVD/HeartlineSplineConversion", "Spline fitting", r"internal HeartlineFitResult Fit\(\)\s*\{"),
     ("FVD/HeartlineFitVerification", "Independent fitted-track verification", r"internal bool Verify\(ref int samples\)\s*\{"),
 ]
+PUBLIC_PREVIEW = PREVIEW + [
+    ("FVD/HeartlinePreviewSession", "Window submission and publication", r"internal HeartlinePreviewResult Submit\([^{]+\{"),
+    ("FVD/ReconstructedHeartline", "Single consumer sample", r"public ReconstructedHeartlineSample Evaluate\([^{]+\{"),
+    ("Track/LongitudinalTrajectory", "Longitudinal trajectory sampling", r"internal LongitudinalMotionSample Sample\([^{]+\{"),
+    ("Track/TrajectoryWork", "Trajectory quadrature", r"internal QuadratureResult Integrate\([^{]+\{"),
+]
 PROBE = r"""
 using System;
 using System.Diagnostics;
@@ -85,7 +91,7 @@ internal static class EngineeringProfile
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("workload", choices=["contact", "preview", "fit"])
+    parser.add_argument("workload", choices=["contact", "preview", "fit", "public-preview"])
     parser.add_argument("label")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.label):
@@ -94,7 +100,8 @@ def main():
     out = repo / "artifacts" / "alpha3-performance" / f"profile-{args.label}"
     out.mkdir(parents=True, exist_ok=True)
     contact = args.workload == "contact"
-    hooks = CONTACT if contact else PREVIEW
+    public_preview = args.workload == "public-preview"
+    hooks = CONTACT if contact else PUBLIC_PREVIEW if public_preview else PREVIEW
     files = {}
     for index, (key, name, pattern) in enumerate(hooks, 1):
         source = f"QuantumDynamix.{key}.cs"
@@ -116,7 +123,7 @@ def main():
         files["PreviewExperiment.cs.txt"] = experiment
         files["Probe.cs.txt"] = (repo / "tools/M1Benchmark/Probe.cs.txt").read_text(encoding="utf-8-sig")
         labels.append("Prepared varied edit")
-    elif not contact:
+    elif not contact and not public_preview:
         files["Probe.cs.txt"] = (repo / "tools/M1Benchmark/Probe.cs.txt").read_text(encoding="utf-8-sig")
     files["EngineeringProfile.cs.txt"] = PROBE.replace("LABELS", ", ".join(f'"{name}"' for name in labels))
     items = []
@@ -129,17 +136,27 @@ def main():
     targets = out / "Instrument.targets"
     targets.write_text("""<Project><ItemGroup Condition="'$(MSBuildProjectName)' == 'QuantumDynamixLib'">"""
         + "\n".join(items) + "</ItemGroup></Project>", encoding="utf-8")
-    runner = "M2GeometryBenchmark" if contact else "M1Benchmark"
+    runner = "M2GeometryBenchmark" if contact else "BetaQualification" if public_preview else "M1Benchmark"
     sdk = out / "sdk/bin/QuantumDynamixLib/release"
     subprocess.run(["dotnet", "build", "QuantumDynamixLib.csproj", "-c", "Release", "--artifacts-path", str(out / "sdk"),
         f"-p:CustomAfterMicrosoftCommonTargets={targets}", "-v", "quiet"], cwd=repo, check=True)
+    references = [f"-p:SdkDirectory={sdk}"] if public_preview else [f"-p:SdkBinaries={sdk}", "-p:Alpha3Api=true"]
     subprocess.run(["dotnet", "build", f"tools/{runner}/{runner}.csproj", "-c", "Release", "--artifacts-path",
-        str(out / "runner"), f"-p:SdkBinaries={sdk}", "-p:Alpha3Api=true", "-v", "quiet"], cwd=repo, check=True)
+        str(out / "runner"), *references, "-v", "quiet"], cwd=repo, check=True)
     runtime = os.environ.copy()
     runtime["QUANTUM_CONTACT_PROFILE_CASE"] = "8-pull"
+    assembly = out / f"runner/bin/{runner}/release/{runner}.dll"
+    if public_preview:
+        for domain in ("Distance", "Time"):
+            prefix = out / domain.lower()
+            with prefix.with_suffix(".csv").open("w") as result, prefix.with_suffix(".phases.csv").open("w") as phases:
+                subprocess.run(["dotnet", str(assembly), "preview", "4", domain], cwd=repo, env=runtime,
+                    stdout=result, stderr=phases, check=True)
+            print(prefix.with_suffix(".phases.csv").read_text())
+        return
     with (out / "fixture.csv").open("w") as result, (out / "phases.csv").open("w") as phases:
         fixture = "contact-train" if contact else "preview" if args.workload == "preview" else "distance"
-        subprocess.run(["dotnet", str(out / f"runner/bin/{runner}/release/{runner}.dll"),
+        subprocess.run(["dotnet", str(assembly),
             fixture, "1" if contact else "2"],
             cwd=repo, env=runtime, stdout=result, stderr=phases, check=True)
     print((out / "phases.csv").read_text())

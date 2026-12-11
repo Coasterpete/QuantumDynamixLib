@@ -18,6 +18,16 @@ public static class ContactMultibodyIntegrator
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
         ContactSolverSettings settings) => StepEntry(system, state, time, step, evaluateLoads, settings, null);
 
+    /// <summary>Advances the frictionless explicit-binding model and retains resolved motion if individual reactions are indeterminate.</summary>
+    /// <remarks>Uses the same discrete, first-order contact and travel checks as <see cref="Step"/>.
+    /// The separate reaction rank check controls which loads can be published. Coulomb coupling requires
+    /// resolving motion across the admissible friction cones and has separate entry-point semantics.</remarks>
+    public static FrictionlessContactMotionStep StepFrictionlessMotion(WheelRailContactSystem system, MultibodyState state,
+        double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
+        ContactSolverSettings settings, Vector3d worldMomentDatum = default) =>
+        new(StepEntry(system, state, time, step, evaluateLoads, settings, null, retainMotionWithUnresolvedReactions: true),
+            worldMomentDatum);
+
     /// <summary>Advances a rigid-contact step with a coupled stationary-rail Coulomb friction law.</summary>
     /// <param name="system">System and explicitly covered wheel/rail patch pairs.</param>
     /// <param name="state">Consistent accepted start state.</param>
@@ -35,19 +45,69 @@ public static class ContactMultibodyIntegrator
         return StepEntry(system, state, time, step, evaluateLoads, settings, friction);
     }
 
+    /// <summary>Tries to prove uniqueness or bound the post-impulse velocity for the supplied frozen Coulomb contact rows.</summary>
+    /// <remarks>The unilateral lower targets and free motion are the same discrete inputs used by this integrator.
+    /// On success, verification establishes an admissible frictionless, sticking or sliding solution and a sufficient
+    /// all-solutions bound. Poses and simulation time do not advance. Coverage between poses and omitted
+    /// candidates must be assessed separately before using this certificate in a simulation step.</remarks>
+    public static CoulombImpulseCertificate CertifyCoulombImpulse(WheelRailContactSystem system, MultibodyState state,
+        double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
+        ContactSolverSettings settings, CoulombFrictionSettings friction, int verificationWorkLimit)
+    {
+        ArgumentNullException.ThrowIfNull(friction);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(verificationWorkLimit);
+        ValidateInputs(system, state, time, step, evaluateLoads, settings);
+        var certificate = new ExactCoulombCertificate(verificationWorkLimit);
+        try
+        {
+            var trial = AssembleFrozenImpulse(system, state, time, step, evaluateLoads, settings);
+            var proof = certificate.Recover(system.Dynamics, trial.Free, trial.Rows, trial.Tangents, trial.Equalities,
+                trial.Lower, trial.Candidate.Multipliers, friction.Coefficient, settings);
+            return proof is { } verified
+                ? new(verified.Unique ? CoulombImpulseStatus.ProvenUniqueMotion : CoulombImpulseStatus.BoundedMotion,
+                    certificate.WorkUsed, state: WithVelocities(state, verified.Velocity), resultant: verified.Resultant,
+                    reactions: verified.Reactions, linearDeviation: verified.LinearDeviation, angularDeviation: verified.AngularDeviation,
+                    impulseUncertainty: verified.ResultantUncertainty)
+                : new(certificate.FoundDistinctMotion ? CoulombImpulseStatus.MateriallyNonuniqueMotion : CoulombImpulseStatus.UnresolvedMotion, certificate.WorkUsed,
+                    certificate.Diagnostic);
+        }
+        catch (CertificateWorkException error)
+        { return new(CoulombImpulseStatus.UnresolvedMotion, certificate.WorkUsed, error.Message); }
+        catch (ContactSolveException error)
+        {
+            bool coverage = error.Failure is ContactSolveFailure.UnsupportedFeature or ContactSolveFailure.AmbiguousContact
+                or ContactSolveFailure.GeometryUnresolved or ContactSolveFailure.InvalidPatch or ContactSolveFailure.MaterialSideMismatch
+                or ContactSolveFailure.StepResolution;
+            return new(coverage ? CoulombImpulseStatus.UnresolvedCoverage : CoulombImpulseStatus.NumericalFailure,
+                certificate.WorkUsed, error.Message);
+        }
+        catch (Exception error) when (error is ArithmeticException or ConstrainedSolveException)
+        { return new(CoulombImpulseStatus.NumericalFailure, certificate.WorkUsed, error.Message); }
+    }
+
+    internal static FrozenImpulse AssembleFrozenImpulse(WheelRailContactSystem system, MultibodyState state,
+        double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
+        ContactSolverSettings settings)
+    {
+        using var formulation = new ContactFormulationScope(system, rigid: true);
+        var trial = PrepareImpulse(system, state, time, step, evaluateLoads, settings, new());
+        int equalities = trial.Initial.PositionError.Length;
+        var candidate = new ContactConstraintSolve(system.Dynamics, trial.Rows, equalities, trial.Lower, trial.Free, settings,
+            settings.VelocityTolerance, settings.ImpulseTolerance, "Coulomb certificate candidate",
+            angularRows: trial.Initial.AngularRows, angularFeasibilityTolerance: settings.Joints.AngularConstraints.AngularVelocityTolerance);
+        return new(trial.Contacts, trial.Free, trial.Rows, TangentRows(state, trial.Contacts), trial.Lower, equalities, candidate);
+    }
+
+    internal sealed record FrozenImpulse(IReadOnlyList<WheelRailContactSample> Contacts, double[] Free, double[,] Rows,
+        double[,] Tangents, double[] Lower, int Equalities, ContactConstraintSolve Candidate);
+
     private static ContactStepResult StepEntry(WheelRailContactSystem system, MultibodyState state,
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
-        ContactSolverSettings settings, CoulombFrictionSettings? friction)
+        ContactSolverSettings settings, CoulombFrictionSettings? friction, bool retainMotionWithUnresolvedReactions = false)
     {
-        ArgumentNullException.ThrowIfNull(system);
-        ArgumentNullException.ThrowIfNull(settings);
-        ArgumentNullException.ThrowIfNull(evaluateLoads);
-        system.Dynamics.ValidateState(state);
-        if (!double.IsFinite(time) || !double.IsFinite(step) || step <= 0
-            || !double.IsFinite(time + step) || !(time + step > time))
-        { throw new ArgumentOutOfRangeException(nameof(step), "Resolve distinct finite start/end times with a positive step."); }
+        ValidateInputs(system, state, time, step, evaluateLoads, settings);
         using var formulation = new ContactFormulationScope(system, rigid: true);
-        try { return StepCore(system, state, time, step, evaluateLoads, settings, friction); }
+        try { return StepCore(system, state, time, step, evaluateLoads, settings, friction, retainMotionWithUnresolvedReactions); }
         catch (ContactSolveException error)
         {
             throw new ContactSolveException(error.Failure, error.Stage, error.Explanation,
@@ -67,41 +127,18 @@ public static class ContactMultibodyIntegrator
 
     private static ContactStepResult StepCore(WheelRailContactSystem system, MultibodyState state,
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
-        ContactSolverSettings settings, CoulombFrictionSettings? friction)
+        ContactSolverSettings settings, CoulombFrictionSettings? friction, bool retainMotionWithUnresolvedReactions)
     {
         MultibodySystem dynamics = system.Dynamics;
         var stationSamples = new WheelRailContactGeometry.StationSamples();
-        ConstraintAssembly initial = new(dynamics, state, settings.Joints, "Initial contact joints");
-        var contacts = WheelRailContactGeometry.Query(system, state, settings.Geometry, stationSamples).Contacts;
-        if (initial.PositionNorm(settings.Joints) > 1 || initial.VelocityNorm(settings.Joints) > 1
-            || contacts.Any(c => c.Gap < -settings.PositionTolerance))
-        { throw new ContactSolveException(ContactSolveFailure.InconsistentInitialState, "Initial contact state", "Supply assembled joints and nonpenetrating wheels (separate m, m/s, rad and angular-row-rate tolerances)."); }
-        IReadOnlyList<RigidBodyLoads> loads = evaluateLoads(time, state);
-        ArgumentNullException.ThrowIfNull(loads);
-        if (loads.Count != dynamics.Bodies.Count) { throw new ArgumentException("Supply one external load per body.", nameof(evaluateLoads)); }
-        double[] free = ConstraintAssembly.Velocities(state);
-        for (int body = 0; body < dynamics.Bodies.Count; body++)
-        {
-            RigidBodyDerivative derivative = RigidBodyDynamics.EvaluateDerivative(dynamics.Bodies[body], state.Bodies[body], loads[body]);
-            Add(free, 6 * body, derivative.LinearAcceleration * step);
-            Add(free, 6 * body + 3, derivative.BodyAngularAcceleration * step);
-        }
-        CheckTravel(system, free, step, settings);
-        double[,] rows = Rows(initial, state, contacts);
+        var (initial, contacts, free, rows, lower) = PrepareImpulse(system, state, time, step, evaluateLoads, settings, stationSamples);
         int equalities = initial.PositionError.Length;
-        double[] lower = new double[rows.GetLength(0)];
-        for (int i = 0; i < equalities; i++) { lower[i] = -initial.PositionError[i] / step; }
-        // Revolute direction/attachment bias is known analytically. Its first-order velocity
-        // target makes the physical bearing impulse include turning/gyroscopic reactions.
-        // Retain the established spherical-only discrete equations and reaction semantics.
-        for (int i = 3 * dynamics.Joints.Count; i < equalities; i++) { lower[i] -= step * initial.Bias[i]; }
-        for (int i = 0; i < contacts.Count; i++) { lower[equalities + i] = -contacts[i].Gap / step; }
         const string impulseStage = "Coupled contact impulses";
         ContactConstraintSolve.PreparedMatrix? prepared = null;
         ContactConstraintSolve SolveNormal(double[] velocity) => new(dynamics, rows, equalities, lower, velocity, settings,
             settings.VelocityTolerance, settings.ImpulseTolerance, impulseStage, checkReactionRank: true,
             angularRows: initial.AngularRows, angularFeasibilityTolerance: settings.Joints.AngularConstraints.AngularVelocityTolerance,
-            prepared: prepared);
+            prepared: prepared, retainMotionWithUnresolvedReactions: retainMotionWithUnresolvedReactions);
         Vector3d[]? tangentImpulses = null;
         ContactConstraintSolve solve;
         if (friction is { Coefficient: > 0 } && contacts.Count != 0)
@@ -210,7 +247,51 @@ public static class ContactMultibodyIntegrator
                 MaximumJointAngularSlip = endpoint.MaximumAngularError(endpoint.VelocityError),
                 MaximumAngularVelocityViolation = solve.AngularFeasibilityError,
                 ScaledVelocityViolation = solve.ScaledFeasibilityError
-            });
+            }, solve.ReactionRankResolved);
+    }
+
+    private static (ConstraintAssembly Initial, IReadOnlyList<WheelRailContactSample> Contacts, double[] Free,
+        double[,] Rows, double[] Lower) PrepareImpulse(WheelRailContactSystem system, MultibodyState state, double time, double step,
+        Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads, ContactSolverSettings settings,
+        WheelRailContactGeometry.StationSamples stationSamples)
+    {
+        MultibodySystem dynamics = system.Dynamics;
+        ConstraintAssembly initial = new(dynamics, state, settings.Joints, "Initial contact joints");
+        var contacts = WheelRailContactGeometry.Query(system, state, settings.Geometry, stationSamples).Contacts;
+        if (initial.PositionNorm(settings.Joints) > 1 || initial.VelocityNorm(settings.Joints) > 1
+            || contacts.Any(c => c.Gap < -settings.PositionTolerance))
+        { throw new ContactSolveException(ContactSolveFailure.InconsistentInitialState, "Initial contact state", "Supply assembled joints and nonpenetrating wheels (separate m, m/s, rad and angular-row-rate tolerances)."); }
+        IReadOnlyList<RigidBodyLoads> loads = evaluateLoads(time, state);
+        ArgumentNullException.ThrowIfNull(loads);
+        if (loads.Count != dynamics.Bodies.Count) { throw new ArgumentException("Supply one external load per body.", nameof(evaluateLoads)); }
+        double[] free = ConstraintAssembly.Velocities(state);
+        for (int body = 0; body < dynamics.Bodies.Count; body++)
+        {
+            RigidBodyDerivative derivative = RigidBodyDynamics.EvaluateDerivative(dynamics.Bodies[body], state.Bodies[body], loads[body]);
+            Add(free, 6 * body, derivative.LinearAcceleration * step);
+            Add(free, 6 * body + 3, derivative.BodyAngularAcceleration * step);
+        }
+        CheckTravel(system, free, step, settings);
+        double[,] rows = Rows(initial, state, contacts);
+        int equalities = initial.PositionError.Length;
+        var lower = new double[rows.GetLength(0)];
+        for (int i = 0; i < equalities; i++) { lower[i] = -initial.PositionError[i] / step; }
+        // Revolute bearing bias contributes to the discrete velocity target.
+        for (int i = 3 * dynamics.Joints.Count; i < equalities; i++) { lower[i] -= step * initial.Bias[i]; }
+        for (int i = 0; i < contacts.Count; i++) { lower[equalities + i] = -contacts[i].Gap / step; }
+        return (initial, contacts, free, rows, lower);
+    }
+
+    private static void ValidateInputs(WheelRailContactSystem system, MultibodyState state, double time, double step,
+        Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads, ContactSolverSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(system);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(evaluateLoads);
+        system.Dynamics.ValidateState(state);
+        if (!double.IsFinite(time) || !double.IsFinite(step) || step <= 0
+            || !double.IsFinite(time + step) || !(time + step > time))
+        { throw new ArgumentOutOfRangeException(nameof(step), "Resolve distinct finite start/end times with a positive step."); }
     }
 
     private static MultibodyState ProjectPositions(WheelRailContactSystem system, MultibodyState predicted,
@@ -278,6 +359,29 @@ public static class ContactMultibodyIntegrator
                 Vector3d.Cross(localArm, pose.InverseTransformDirection(c.Normal)));
         }
         return rows;
+    }
+
+    private static double[,] TangentRows(MultibodyState state, IReadOnlyList<WheelRailContactSample> contacts)
+    {
+        var rows = new double[2 * contacts.Count, 6 * state.Bodies.Count];
+        for (int i = 0; i < contacts.Count; i++)
+        {
+            var (one, two) = CoulombContactIteration.TangentAxes(contacts[i].Normal);
+            Put(i, 0, one);
+            Put(i, 1, two);
+        }
+        return rows;
+
+        void Put(int contactIndex, int tangentIndex, Vector3d direction)
+        {
+            WheelRailContactSample contact = contacts[contactIndex];
+            var pose = state.Bodies[contact.BodyIndex].Pose;
+            int column = 6 * contact.BodyIndex;
+            int row = 2 * contactIndex + tangentIndex;
+            ContactConstraintSolve.PutRow(rows, row, column, direction);
+            ContactConstraintSolve.PutRow(rows, row, column + 3,
+                pose.InverseTransformDirection(Vector3d.Cross(contact.WheelPoint - pose.Position, direction)));
+        }
     }
 
     private static void CheckTravel(WheelRailContactSystem system, double[] velocities, double step, ContactSolverSettings settings)

@@ -64,6 +64,8 @@ internal sealed class HeartlinePreviewResult(long revision, PreviewInterval requ
     int workUsed, double reusedThrough, CheckpointRejection rejection, HeartlineCheckpoint? checkpoint,
     PreviewCoverage? coverage = null, ReconstructedHeartline? source = null, HeartlineFailure? failure = null)
 {
+    private FvdPreviewResult? publicResult;
+
     internal long Revision { get; } = revision;
     internal PreviewInterval Requested { get; } = requested;
     internal PreviewCoverage? Coverage { get; } = coverage;
@@ -74,6 +76,14 @@ internal sealed class HeartlinePreviewResult(long revision, PreviewInterval requ
     internal HeartlineCheckpoint? Checkpoint { get; } = checkpoint;
     internal HeartlineFailure? Failure { get; } = failure;
     internal HeartlineReconstructionDiagnostics? Diagnostics => source?.Diagnostics;
+
+    internal FvdPreviewResult AsPublicResult()
+    {
+        var existing = Volatile.Read(ref publicResult);
+        if (existing is not null) { return existing; }
+        var created = new FvdPreviewResult(this);
+        return Interlocked.CompareExchange(ref publicResult, created, null) ?? created;
+    }
 
     internal ReconstructedHeartlineSample Evaluate(double station, EvaluationSide side = EvaluationSide.Automatic)
     {
@@ -212,7 +222,7 @@ internal sealed class HeartlinePreviewSession
             : ReferenceEquals(preferred.Owner, checkpointOwner) ? CheckpointRejection.MissingHistory : CheckpointRejection.ForeignSession;
         if (previous is null || previous.Checkpoints.Length == 0) { return null; }
 
-        double changed = FirstChangedStation(previous, submission, inputs, work, out bool distanceRegionBoundary);
+        double changed = FirstChangedStation(previous, submission, inputs, work, out bool canResumeAtChangedSeam);
         int preferredIndex = preferred is null ? -1 : Array.IndexOf(previous.Checkpoints, preferred);
         if (preferredIndex >= 0 && previous.Checkpoints[preferredIndex].State.Station >= changed)
         { rejection = CheckpointRejection.BeyondUnchangedPrefix; }
@@ -222,10 +232,10 @@ internal sealed class HeartlinePreviewSession
             work.Charge();
             HeartlineCheckpoint candidate = previous.Checkpoints[i];
             if (preferredIndex >= 0 && rejection == CheckpointRejection.MissingHistory && i > preferredIndex) { continue; }
-            // For an implicit resume at an unchanged distance-region seam, the accepted
+            // At a validated implicit region seam, the accepted
             // incoming piece belongs entirely to the unchanged side. Refresh its outgoing
             // target, rather than integrating the previous region a second time.
-            bool resumeAtSeam = preferred is null && distanceRegionBoundary && candidate.State.Station == changed;
+            bool resumeAtSeam = preferred is null && canResumeAtChangedSeam && candidate.State.Station == changed;
             if (candidate.State.Station >= changed && !resumeAtSeam)
             {
                 if (rejection == CheckpointRejection.None) { rejection = CheckpointRejection.BeyondUnchangedPrefix; }
@@ -280,9 +290,9 @@ internal sealed class HeartlinePreviewSession
     }
 
     private static double FirstChangedStation(Cache previous, HeartlinePreviewRequest current,
-        HeartlineReconstructionInputs inputs, ReconstructionWork work, out bool distanceRegionBoundary)
+        HeartlineReconstructionInputs inputs, ReconstructionWork work, out bool canResumeAtChangedSeam)
     {
-        distanceRegionBoundary = false;
+        canResumeAtChangedSeam = false;
         HeartlineReconstructionRequest old = previous.Request.Reconstruction;
         HeartlineReconstructionRequest next = current.Reconstruction;
         if (!SameSettings(previous.Request.Settings, current.Settings)
@@ -307,7 +317,11 @@ internal sealed class HeartlinePreviewSession
             double nextStation = inputs.StationAtTransverseBoundary(b.Start);
             double previousStation = previous.Inputs.StationAtTransverseBoundary(a.Start);
             changed = System.Math.Min(nextStation, previousStation);
-            distanceRegionBoundary = inputs.TransverseDomain == ProfileDomain.Distance && i > 0
+            // A mapped time seam has the same incoming semantics when both revisions
+            // contain only SDK-authored functions. Keep the callback opt-in path unchanged.
+            bool supportsSeam = inputs.TransverseDomain == ProfileDomain.Distance
+                || !previous.Request.FrozenCallbacks && !current.FrozenCallbacks;
+            canResumeAtChangedSeam = supportsSeam && i > 0
                 && Same(a.Start, b.Start) && Same(nextStation, previousStation)
                 && ReferenceEquals(old.Banking, next.Banking) && old.Regions.Count == next.Regions.Count;
             break;
@@ -330,7 +344,7 @@ internal sealed class HeartlinePreviewSession
             if (a >= changed || b >= changed) { break; }
             if (a != b || !inputs.HasMatchingBoundary(previous.Inputs, a))
             {
-                distanceRegionBoundary = false;
+                canResumeAtChangedSeam = false;
                 return System.Math.Min(a, b);
             }
         }

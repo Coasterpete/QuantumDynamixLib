@@ -19,6 +19,41 @@ namespace QuantumDynamix.Tests;
 public sealed class HeartlinePreviewTests
 {
     [TestMethod]
+    public void PublicWindowReportsCoverageSidesWithoutExposingCheckpoints()
+    {
+        var request = Request([Targets(0, 10, 0)], Distance(0, 10, 20));
+        var session = new FvdPreviewSession();
+        var publication = session.Submit(new(0, request, Settings(), new(0, 10), 1_000_000));
+
+        Assert.AreSame(publication, session.Current);
+        Assert.AreEqual(FvdPreviewStatus.Complete, publication.Status);
+        Assert.AreEqual(new FvdPreviewCoverage(new(0, 10), false, false), publication.Coverage!.Value);
+        Assert.AreEqual(FvdPreviewQueryStatus.SideUnavailable, publication.TryEvaluate(0, EvaluationSide.Left, out _));
+        Assert.AreEqual(FvdPreviewQueryStatus.SideUnavailable, publication.TryEvaluate(10, EvaluationSide.Right, out _));
+        Assert.AreEqual(FvdPreviewQueryStatus.OutsideCoverage, publication.TryEvaluate(11, EvaluationSide.Automatic, out _));
+        Assert.AreEqual(FvdPreviewQueryStatus.InvalidInput, publication.TryEvaluate(double.NaN, EvaluationSide.Automatic, out _));
+        Assert.AreEqual(FvdPreviewQueryStatus.Sampled, publication.TryEvaluate(10, EvaluationSide.Automatic, out var end));
+        Assert.AreEqual(10, end.StationMetres);
+        Assert.AreEqual(0.5, end.Motion.ElapsedSeconds, 1e-12);
+
+        var narrow = session.Submit(new(1, request, Settings(), new(2, 6), 1_000_000));
+        Assert.AreEqual(new FvdPreviewCoverage(new(2, 6), true, true), narrow.Coverage!.Value);
+        Assert.AreEqual(FvdPreviewQueryStatus.Sampled, narrow.TryEvaluate(6, EvaluationSide.Right, out var inner));
+        Assert.AreEqual(6, inner.StationMetres);
+        Assert.AreEqual(FvdPreviewQueryStatus.OutsideCoverage, narrow.TryEvaluate(7, EvaluationSide.Automatic, out _));
+
+        var invalid = session.Submit(new(2, request, Settings(), new(0, 11), 1_000_000));
+        Assert.AreEqual(FvdPreviewStatus.InvalidInput, invalid.Status);
+        Assert.AreEqual(FvdPreviewQueryStatus.NoCoverage, invalid.TryEvaluate(0, EvaluationSide.Automatic, out _));
+        Assert.AreSame(narrow, session.Current);
+        var cancelled = session.Submit(new(3, request, Settings(), new(0, 10), 1_000_000), new(true));
+        Assert.AreEqual(FvdPreviewStatus.Cancelled, cancelled.Status);
+        Assert.AreSame(narrow, session.Current);
+        Assert.AreEqual(FvdPreviewStatus.Superseded,
+            session.Submit(new(1, request, Settings(), new(0, 10), 1_000_000)).Status);
+    }
+
+    [TestMethod]
     public void ARegionEditKeepsOnlyTheValidatedUpstreamPrefix()
     {
         var settings = Settings(work: 8_000_000);
@@ -127,6 +162,45 @@ public sealed class HeartlinePreviewTests
                 return new(magnitude * s * s, derivativeOrder: 0);
             }),
             Constant(ProfileDomain.Time, start, start + 1, 0));
+    }
+
+    [DataRow(0.0)]
+    [DataRow(0.2)]
+    [TestMethod]
+    public void PublicBuiltInTimeEditReusesTheExactMappedIncomingSeam(double acceleration)
+    {
+        var motion = Time(Constant(ProfileDomain.Time, 0, 4, acceleration), 0, 16);
+        double length = motion.Sample(4).HeartlineStationMetres;
+        double seam = motion.Sample(2).HeartlineStationMetres;
+        var settings = Settings();
+        var regions = Enumerable.Range(0, 4).Select(i => TimePolynomial(i, 0.5)).ToArray();
+        var session = new FvdPreviewSession();
+        var before = session.Submit(new(0, Request(regions, motion), settings, new(0, length), 20_000_000));
+        Assert.AreEqual(FvdPreviewStatus.Complete, before.Status);
+        regions[2] = TimePolynomial(2, 1);
+        var revised = Request(regions, motion);
+        var edited = session.Submit(new(1, revised, settings, new(seam, length), 20_000_000));
+        var cold = new FvdPreviewSession().Submit(new(1, revised, settings, new(seam, length), 20_000_000));
+        Assert.AreEqual(FvdPreviewStatus.Complete, edited.Status);
+        Assert.AreEqual(FvdPreviewStatus.Complete, cold.Status);
+        Assert.AreEqual(seam, edited.ReusedThroughMetres);
+        Assert.IsTrue(edited.WorkUsed < cold.WorkUsed);
+        Assert.AreEqual(FvdPreviewQueryStatus.Sampled, cold.TryEvaluate(seam, EvaluationSide.Left, out var incoming));
+        Assert.AreEqual(FvdPreviewQueryStatus.Sampled, edited.TryEvaluate(seam, EvaluationSide.Left, out var reused));
+        Assert.AreEqual(incoming, reused);
+        for (int i = 0; i <= 400; i++)
+        {
+            double station = i == 400 ? length : seam + (length - seam) * i / 400;
+            Assert.AreEqual(FvdPreviewQueryStatus.Sampled, cold.TryEvaluate(station, EvaluationSide.Automatic, out var reference));
+            Assert.AreEqual(FvdPreviewQueryStatus.Sampled, edited.TryEvaluate(station, EvaluationSide.Automatic, out var sample));
+            Assert.AreEqual(reference, sample);
+        }
+
+        static Region TimePolynomial(int start, double magnitude) => Targets(
+            new ScalarTimeline(ProfileDomain.Time, [ScalarFunctions.Compose(
+                ScalarFunctions.Polynomial(0, 1, [0, 0, magnitude, -2 * magnitude, magnitude]),
+                ScalarFunctions.Polynomial(start, start + 1, [0, 1]))]),
+            new ScalarTimeline(ProfileDomain.Time, [ScalarFunctions.Constant(start, start + 1, 0)]));
     }
 
     [TestMethod]
