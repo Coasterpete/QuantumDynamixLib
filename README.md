@@ -27,8 +27,11 @@ parameterized loads, and frozen Coulomb verification. The recorded Level A/B
 two-train operating fixture passed with matching accepted records across
 offline and paced runs. The Level C regression suite checks reduced certificates
 and preserves unresolved outcomes. Both representative 24-wheel payloads stop
-at the first production Coulomb step, and the two 36 m runs remain open. Alpha 3
-remains the published SDK. [Checkpoint and evidence](docs/BetaCheckpoint.md) · [Capability matrix](docs/EngineeringCapabilityMatrix.md) · [SDK programming handbook](docs/SDKProgrammingHandbook.md)
+at the first production Coulomb step, and the two 36 m runs remain open. Later
+independent research established existence and passed the frozen velocity and
+whole-train linear impulse checks for both saved 1 ms entrances. The production
+certificate still needs integration. Alpha 3 remains the published SDK.
+[Checkpoint and evidence](docs/BetaCheckpoint.md) · [Independent entrance verification](docs/B2FrozenEntranceContactVerification.md) · [Capability matrix](docs/EngineeringCapabilityMatrix.md) · [SDK programming handbook](docs/SDKProgrammingHandbook.md)
 
 ## Published Alpha 3 SDK
 
@@ -277,9 +280,13 @@ The report records the numerical comparisons and timing ranges.
 
 ## SDK roadmap
 
-- **Published Alpha 1, Alpha 2 and Alpha 3.** Computational performance, advanced geometry, and consolidated engineering foundations.
-- **Local Beta development.** Retain the scoped Level A/B operating qualification. Resolve and bound the representative frozen Level C entrance, then qualify continuous contact coverage and both 36 m payload traces at the approved steps. Repeat release compatibility and representative performance checks on the candidate pair. [Engineering roadmap](docs/EngineeringGapAnalysis.md#recommended-implementation-sequence)
-- **Proposed 1.0.0 direction.** Define a stable supported engineering envelope, document API and schema compatibility and numerical failure behavior, and tie verification and any physical accuracy claims to evidence. Final scope and timing remain open. [Verification and validation](docs/EngineeringGapAnalysis.md#verification-strategy)
+The [development roadmap](docs/DevelopmentRoadmap.md) preserves Alpha 1–3 and the historical M1–M3.x identifiers, maps B-series and A-series work to internal phases, and records the gates for each remaining milestone.
+
+- **M4 — Physics and Vehicle Mechanics.** Integrate the production contact certificate, qualify continuous contact and the representative course, and extend route-aware kinematics and articulation.
+- **M5 — High-Level Engineering SDK.** Build on the existing geometry, FVD, vehicle, operations and records APIs. Scoped Level A/B workflows can advance independently of Level C qualification.
+- **M6 — Production Computation.** Measure and improve accepted CPU workloads, incremental authoring and real-time kinematic operation. Evaluate optional compute against representative evidence.
+- **M7 — Beta Integration and Qualification.** Requalify the supported workflows and exact staged DLL pair. Representative Level C remains the blocking engineering gate.
+- **M8 — Version 1.0.0.** Stabilize the supported public API and numerical contracts, documentation, packaging, platform coverage and maintenance policy.
 
 The optional seeded arc-length experiments and standalone GPU probes carry their own measured scope. The planned Zenith.NET renderer, scripting runtime and audio engine are separate future work. [GPU probe results](docs/Alpha3ZenithComputeFeasibility.md) · [Future architecture](docs/FutureArchitecture.md)
 
