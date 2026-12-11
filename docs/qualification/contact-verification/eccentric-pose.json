@@ -1,0 +1,590 @@
+{
+  "EquationSha256": "fc82e85be1732c41f2148f1adccfb2546a9da0d448cc9d527f95e84e697d0388",
+  "WorldMomentDatum": [
+    2.5,
+    0,
+    0
+  ],
+  "Bodies": [
+    {
+      "Position": [
+        2.5,
+        0.0368421052631579,
+        0.49868421052631584
+      ],
+      "OrientationWxyz": [
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "Position": [
+        6.1,
+        0,
+        0.49868421052631584
+      ],
+      "OrientationWxyz": [
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "Position": [
+        1.6,
+        -0.6,
+        0.26
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        1.6,
+        -0.782,
+        0
+      ],
+      "OrientationWxyz": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ]
+    },
+    {
+      "Position": [
+        1.6,
+        -0.6,
+        -0.203
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        1.6,
+        0.6,
+        0.26
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        1.6,
+        0.782,
+        0
+      ],
+      "OrientationWxyz": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ]
+    },
+    {
+      "Position": [
+        1.6,
+        0.6,
+        -0.203
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        3.4,
+        -0.6,
+        0.26
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        3.4,
+        -0.782,
+        0
+      ],
+      "OrientationWxyz": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ]
+    },
+    {
+      "Position": [
+        3.4,
+        -0.6,
+        -0.203
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        3.4,
+        0.6,
+        0.26
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        3.4,
+        0.782,
+        0
+      ],
+      "OrientationWxyz": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ]
+    },
+    {
+      "Position": [
+        3.4,
+        0.6,
+        -0.203
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        5.199999999999999,
+        -0.6,
+        0.26
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        5.199999999999999,
+        -0.782,
+        0
+      ],
+      "OrientationWxyz": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ]
+    },
+    {
+      "Position": [
+        5.199999999999999,
+        -0.6,
+        -0.203
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        5.199999999999999,
+        0.6,
+        0.26
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        5.199999999999999,
+        0.782,
+        0
+      ],
+      "OrientationWxyz": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ]
+    },
+    {
+      "Position": [
+        5.199999999999999,
+        0.6,
+        -0.203
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        7,
+        -0.6,
+        0.26
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        7,
+        -0.782,
+        0
+      ],
+      "OrientationWxyz": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ]
+    },
+    {
+      "Position": [
+        7,
+        -0.6,
+        -0.203
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        7,
+        0.6,
+        0.26
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "Position": [
+        7,
+        0.782,
+        0
+      ],
+      "OrientationWxyz": [
+        0.5,
+        -0.5,
+        -0.5,
+        -0.5
+      ]
+    },
+    {
+      "Position": [
+        7,
+        0.6,
+        -0.203
+      ],
+      "OrientationWxyz": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    }
+  ],
+  "Contacts": [
+    {
+      "WheelId": "car-0/axle--1/side--1/guide",
+      "PatchId": "car-0/axle--1/side--1/guide",
+      "BodyIndex": 3,
+      "WheelPoint": [
+        1.6000000000003023,
+        -0.682,
+        0
+      ]
+    },
+    {
+      "WheelId": "car-0/axle--1/side--1/running",
+      "PatchId": "car-0/axle--1/side--1/running",
+      "BodyIndex": 2,
+      "WheelPoint": [
+        1.6000000000000028,
+        -0.6,
+        0.08000000000000002
+      ]
+    },
+    {
+      "WheelId": "car-0/axle--1/side--1/upstop",
+      "PatchId": "car-0/axle--1/side--1/upstop",
+      "BodyIndex": 4,
+      "WheelPoint": [
+        1.60000000000002,
+        -0.6,
+        -0.08300000000000002
+      ]
+    },
+    {
+      "WheelId": "car-0/axle--1/side-1/guide",
+      "PatchId": "car-0/axle--1/side-1/guide",
+      "BodyIndex": 6,
+      "WheelPoint": [
+        1.6000000000003023,
+        0.682,
+        0
+      ]
+    },
+    {
+      "WheelId": "car-0/axle--1/side-1/running",
+      "PatchId": "car-0/axle--1/side-1/running",
+      "BodyIndex": 5,
+      "WheelPoint": [
+        1.6000000000000028,
+        0.6,
+        0.08000000000000002
+      ]
+    },
+    {
+      "WheelId": "car-0/axle--1/side-1/upstop",
+      "PatchId": "car-0/axle--1/side-1/upstop",
+      "BodyIndex": 7,
+      "WheelPoint": [
+        1.60000000000002,
+        0.6,
+        -0.08300000000000002
+      ]
+    },
+    {
+      "WheelId": "car-0/axle-1/side--1/guide",
+      "PatchId": "car-0/axle-1/side--1/guide",
+      "BodyIndex": 9,
+      "WheelPoint": [
+        3.400000000000302,
+        -0.682,
+        0
+      ]
+    },
+    {
+      "WheelId": "car-0/axle-1/side--1/running",
+      "PatchId": "car-0/axle-1/side--1/running",
+      "BodyIndex": 8,
+      "WheelPoint": [
+        3.4000000000000026,
+        -0.6,
+        0.08000000000000002
+      ]
+    },
+    {
+      "WheelId": "car-0/axle-1/side--1/upstop",
+      "PatchId": "car-0/axle-1/side--1/upstop",
+      "BodyIndex": 10,
+      "WheelPoint": [
+        3.40000000000002,
+        -0.6,
+        -0.08300000000000002
+      ]
+    },
+    {
+      "WheelId": "car-0/axle-1/side-1/guide",
+      "PatchId": "car-0/axle-1/side-1/guide",
+      "BodyIndex": 12,
+      "WheelPoint": [
+        3.400000000000302,
+        0.682,
+        0
+      ]
+    },
+    {
+      "WheelId": "car-0/axle-1/side-1/running",
+      "PatchId": "car-0/axle-1/side-1/running",
+      "BodyIndex": 11,
+      "WheelPoint": [
+        3.4000000000000026,
+        0.6,
+        0.08000000000000002
+      ]
+    },
+    {
+      "WheelId": "car-0/axle-1/side-1/upstop",
+      "PatchId": "car-0/axle-1/side-1/upstop",
+      "BodyIndex": 13,
+      "WheelPoint": [
+        3.40000000000002,
+        0.6,
+        -0.08300000000000002
+      ]
+    },
+    {
+      "WheelId": "car-1/axle--1/side--1/guide",
+      "PatchId": "car-1/axle--1/side--1/guide",
+      "BodyIndex": 15,
+      "WheelPoint": [
+        5.200000000000301,
+        -0.682,
+        0
+      ]
+    },
+    {
+      "WheelId": "car-1/axle--1/side--1/running",
+      "PatchId": "car-1/axle--1/side--1/running",
+      "BodyIndex": 14,
+      "WheelPoint": [
+        5.200000000000001,
+        -0.6,
+        0.08000000000000002
+      ]
+    },
+    {
+      "WheelId": "car-1/axle--1/side--1/upstop",
+      "PatchId": "car-1/axle--1/side--1/upstop",
+      "BodyIndex": 16,
+      "WheelPoint": [
+        5.200000000000018,
+        -0.6,
+        -0.08300000000000002
+      ]
+    },
+    {
+      "WheelId": "car-1/axle--1/side-1/guide",
+      "PatchId": "car-1/axle--1/side-1/guide",
+      "BodyIndex": 18,
+      "WheelPoint": [
+        5.200000000000301,
+        0.682,
+        0
+      ]
+    },
+    {
+      "WheelId": "car-1/axle--1/side-1/running",
+      "PatchId": "car-1/axle--1/side-1/running",
+      "BodyIndex": 17,
+      "WheelPoint": [
+        5.200000000000001,
+        0.6,
+        0.08000000000000002
+      ]
+    },
+    {
+      "WheelId": "car-1/axle--1/side-1/upstop",
+      "PatchId": "car-1/axle--1/side-1/upstop",
+      "BodyIndex": 19,
+      "WheelPoint": [
+        5.200000000000018,
+        0.6,
+        -0.08300000000000002
+      ]
+    },
+    {
+      "WheelId": "car-1/axle-1/side--1/guide",
+      "PatchId": "car-1/axle-1/side--1/guide",
+      "BodyIndex": 21,
+      "WheelPoint": [
+        7.000000000000303,
+        -0.682,
+        0
+      ]
+    },
+    {
+      "WheelId": "car-1/axle-1/side--1/running",
+      "PatchId": "car-1/axle-1/side--1/running",
+      "BodyIndex": 20,
+      "WheelPoint": [
+        7.0000000000000036,
+        -0.6,
+        0.08000000000000002
+      ]
+    },
+    {
+      "WheelId": "car-1/axle-1/side--1/upstop",
+      "PatchId": "car-1/axle-1/side--1/upstop",
+      "BodyIndex": 22,
+      "WheelPoint": [
+        7.0000000000000195,
+        -0.6,
+        -0.08300000000000002
+      ]
+    },
+    {
+      "WheelId": "car-1/axle-1/side-1/guide",
+      "PatchId": "car-1/axle-1/side-1/guide",
+      "BodyIndex": 24,
+      "WheelPoint": [
+        7.000000000000303,
+        0.682,
+        0
+      ]
+    },
+    {
+      "WheelId": "car-1/axle-1/side-1/running",
+      "PatchId": "car-1/axle-1/side-1/running",
+      "BodyIndex": 23,
+      "WheelPoint": [
+        7.0000000000000036,
+        0.6,
+        0.08000000000000002
+      ]
+    },
+    {
+      "WheelId": "car-1/axle-1/side-1/upstop",
+      "PatchId": "car-1/axle-1/side-1/upstop",
+      "BodyIndex": 25,
+      "WheelPoint": [
+        7.0000000000000195,
+        0.6,
+        -0.08300000000000002
+      ]
+    }
+  ]
+}

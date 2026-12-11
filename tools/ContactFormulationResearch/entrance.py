@@ -30,7 +30,8 @@ def load_capture(name):
     data = path.read_bytes()
     require(hashlib.sha256(data).hexdigest() == expected[relative],
             f"Capture differs from preserved evidence: {relative}")
-    return json.loads(data)
+    # Preserve the binary64 zero sign for bitwise replay of the input rows.
+    return json.loads(data, parse_int=lambda token: -0.0 if token == "-0" else int(token))
 
 
 def dot(a, b):
@@ -55,7 +56,14 @@ def sqrt_upper(value):
 
 def enforce_equalities(rows, targets, seed):
     """Solve for exact pivot coordinates while retaining the seed's free coordinates."""
-    width = len(seed)
+    echelon, pivots = equality_echelon(rows, targets, len(seed))
+    center = substitute_equalities(echelon, pivots, seed)
+    require([dot(row, center) for row in rows] == targets,
+            "The exact corrected center fails a bilateral equation")
+    return center, len(pivots)
+
+
+def equality_echelon(rows, targets, width):
     echelon = [{i: x for i, x in enumerate([*row, rhs]) if x}
                for row, rhs in zip(rows, targets, strict=True)]
     pivots = []
@@ -80,13 +88,16 @@ def enforce_equalities(rows, targets, seed):
                     else:
                         row.pop(i, None)
 
+    return echelon, pivots
+
+
+def substitute_equalities(echelon, pivots, seed):
+    width = len(seed)
     center = list(seed)
     for col, row in reversed(list(zip(pivots, echelon[:len(pivots)], strict=True))):
         center[col] = (row.get(width, 0) - sum(
             x * center[i] for i, x in row.items() if col < i < width)) / row[col]
-    require([dot(row, center) for row in rows] == targets,
-            "The exact corrected center fails a bilateral equation")
-    return center, len(pivots)
+    return center
 
 
 def mass_blocks(capture):
@@ -123,7 +134,7 @@ def cone_deficits(normals, tangents, targets, velocity, mu):
     return slacks, [mu * s - g for s, g in zip(slip, slacks, strict=True)]
 
 
-def prove_bounds(capture):
+def prove_bounds(capture, *, include_proof_data=False):
     free = list(map(Fraction, capture["Free"]))
     mu = Fraction(capture["Friction"])
     require(mu >= 0, "Friction must be nonnegative")
@@ -175,7 +186,7 @@ def prove_bounds(capture):
                if contact["WheelId"].endswith("/running")]
     combined = rows[:eq] + running
     _, combined_rank = enforce_equalities(combined, [0] * len(combined), [0] * len(free))
-    return {
+    proof = {
         "bilateral_rank": rank,
         "exact_reduced_running_rank": combined_rank - rank,
         "center_max_coordinate_correction": max(map(abs, difference(center, seed))),
@@ -189,9 +200,12 @@ def prove_bounds(capture):
         "resultant_linear_center_N_s": center_impulse,
         "resultant_linear_radius_N_s": mass_radius * sqrt_upper(total_mass),
         "min_guide_upstop_slack_m_per_s": min(
-            slack for slack, contact in zip(min_slacks, capture["Contacts"], strict=True)
-            if not contact["WheelId"].endswith("/running")),
+            (slack for slack, contact in zip(min_slacks, capture["Contacts"], strict=True)
+             if not contact["WheelId"].endswith("/running")), default=None),
     }
+    if include_proof_data:
+        proof.update(center=center, original_slack_lower=min_slacks, original_momentum_residual=residual)
+    return proof
 
 
 def spectrum(capture):
