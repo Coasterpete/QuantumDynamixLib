@@ -4,7 +4,8 @@ from fractions import Fraction as Q
 from itertools import product
 
 from verify_entrance import (BASIS_BUDGET, box_norm_upper, check_publication, dot, equation_digest,
-                             independent_indices, load_capture, load_pose, matvec, norm, verify)
+                             independent_indices, load_capture, load_pose, matvec, norm,
+                             running_row_errors, scalar_force_error, verify)
 
 
 class FrozenEntranceVerificationTests(unittest.TestCase):
@@ -36,6 +37,16 @@ class FrozenEntranceVerificationTests(unittest.TestCase):
         self.assertTrue(checks["angular_velocity"])
         self.assertFalse(checks["linear_impulse"])
 
+    def test_projected_tail_support_keeps_both_tangents_in_each_original_disk(self):
+        normals = [[Q(2), 0], [0, Q(1)]]
+        tangents = [[Q(3), 0], [Q(4), 0], [0, Q(-1)], [0, Q(2)]]
+        first, second = running_row_errors(normals, tangents, [[1, 1], [1, -1]])
+        self.assertEqual([(2, 3, 4), (1, -1, 2)], first)
+        self.assertEqual([(2, 3, 4), (-1, 1, -2)], second)
+        # The first contact's disk has support sqrt(3^2 + 4^2) in either test.
+        self.assertEqual(Q(21), scalar_force_error(first, Q(7), Q(1, 5)))
+        self.assertEqual(Q(21), scalar_force_error(second, Q(7), Q(1, 5)))
+
     def test_pose_rejects_modified_original_equations(self):
         capture = load_capture("symmetric")
         pose = load_pose("symmetric", capture)
@@ -53,8 +64,9 @@ class FrozenEntranceVerificationTests(unittest.TestCase):
         self.assertEqual(1, report["tested_bases"])
         self.assertEqual(report["b1_mass_radius"], report["mass_radius"])
         self.assertFalse(any(report["research_threshold_checks"].values()))
+        self.assertIsNone(report["linear_impulse_refinement"])
 
-    def test_both_archived_entrances_have_full_motion_bounds_and_unresolved_impulse_gate(self):
+    def test_both_archived_entrances_pass_the_refined_independent_gate(self):
         for name in ("symmetric", "eccentric"):
             with self.subTest(name=name):
                 capture = load_capture(name)
@@ -63,6 +75,8 @@ class FrozenEntranceVerificationTests(unittest.TestCase):
                 self.assertEqual(BASIS_BUDGET, report["tested_bases"])
                 self.assertEqual(252, report["independent_bases"])
                 self.assertEqual({"linear_velocity": True, "angular_velocity": True, "linear_impulse": False},
+                                 report["b2_threshold_checks"])
+                self.assertEqual({"linear_velocity": True, "angular_velocity": True, "linear_impulse": True},
                                  report["research_threshold_checks"])
                 self.assertLess(report["mass_radius"], Q("7.1e-12"))
                 self.assertLess(report["radii"][2], Q("2.65e-10"))
@@ -73,6 +87,16 @@ class FrozenEntranceVerificationTests(unittest.TestCase):
                 self.assertGreater(report["min_guide_upstop_slack_m_per_s"], Q("1.999999"))
                 expected_roll = Q("0.27468") if name == "eccentric" else Q(0)
                 self.assertLess(abs(report["angular_impulse_center_N_m_s"][0] - expected_roll), Q("1e-11"))
+
+                refinement = report["linear_impulse_refinement"]
+                self.assertTrue(refinement["passes_publication_bound"])
+                self.assertLess(refinement["twice_rounded_radius_N_s"], Q("1e-11"))
+                self.assertLess(refinement["rounded_component_sum_N_s"], Q("1e-11"))
+                self.assertLessEqual(refinement["rounded_l1_radius_N_s"], refinement["rounded_component_sum_N_s"])
+                self.assertLess(refinement["coupled_radius_N_s"], Q("5e-12"))
+                self.assertLess(refinement["rounding_N_s"], Q("2e-15"))
+                self.assertEqual([float(value) for value in refinement["center_N_s"]],
+                                 refinement["binary64_center_N_s"])
 
 
 if __name__ == "__main__":

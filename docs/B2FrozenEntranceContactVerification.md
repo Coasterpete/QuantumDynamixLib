@@ -1,8 +1,65 @@
 # B2 frozen entrance contact verification
 
-B2 covers the two saved 1 ms, 24-wheel production entrance problems. It independently verifies that every admissible frozen velocity lies within the existing linear and angular velocity limits after binary64 rounding. The whole-train linear impulse enclosure is about five times wider than the impulse admission limit after doubling the rounded radius. The SDK replay returns `UnresolvedMotion` for both payloads. [Archived inputs and hashes](BetaCheckpoint.md#retained-evidence) · [Existing publication path](../QuantumDynamix.Physics/ExactCoulombCertificate.cs)
+B2 covers the two saved 1 ms, 24-wheel production entrance problems. It independently verifies that every admissible frozen velocity lies within the existing linear and angular velocity limits after binary64 rounding. B2.1 closes the independent whole-train linear impulse gate for both inputs with a twice-rounded radius below `1.852e-12 N·s` against the frozen `1e-10 N·s` tolerance. The SDK replay still returns `UnresolvedMotion` and publishes neither state nor impulse. [Archived inputs and hashes](BetaCheckpoint.md#retained-evidence) · [Existing publication path](../QuantumDynamix.Physics/ExactCoulombCertificate.cs)
 
-## Bounds and frozen gates
+## B2.1 linear impulse bounds
+
+The B2.1 enclosure is centered at the midpoint of the refined observable map. Both exact centers round to a vertical component of `16.79472000010953 N·s`. The horizontal center components have magnitude below `2.51e-17 N·s`. The component rows below give radii about the exact midpoint, and the vector rows include the binary64 roundoff as indicated. All bound entries are rounded outward.
+
+| Whole-train linear impulse in N·s | Symmetric | Eccentric |
+| --- | ---: | ---: |
+| B2 vector radius before rounding | 2.644e-10 | 2.640e-10 |
+| B2 twice-rounded vector radius | 5.288e-10 | 5.279e-10 |
+| B2.1 world X radius | 9.247e-13 | 9.246e-13 |
+| B2.1 world Y radius | 5.809e-23 | 5.800e-23 |
+| B2.1 world Z radius | 8.279e-23 | 8.367e-23 |
+| B2.1 vector radius before rounding | 9.247e-13 | 9.246e-13 |
+| B2.1 binary64 center rounding, Euclidean norm | 9.694e-16 | 9.694e-16 |
+| B2.1 twice-rounded vector radius | 1.852e-12 | 1.851e-12 |
+| B2.1 rounded L1 radius | 9.256e-13 | 9.255e-13 |
+| B2.1 sum of rounded component error bounds | 9.256e-13 | 9.255e-13 |
+| Independent linear impulse gate | Pass | Pass |
+| Production replay | `UnresolvedMotion` | `UnresolvedMotion` |
+
+The rational SDK path compares twice the vector radius with `1e-10 N·s` and allows at most a quarter of the tolerance for rounding each published component. The independent check also requires twice the vector radius **including** the Euclidean rounding error to pass. The sum of rounded component error bounds passes the existing sliding publication rule, and the signed projections also give a joint L1 bound. The tiny Y and Z radii describe the exact archived model. The separate Z center rounding error is larger, and the bound includes it.
+
+### Shared momentum, slack and slip
+
+Use the same exact bilateral lift and comparison rows as B2. Let `z = A x`, where `A` is the 16-row comparison basis applied to the reduced motion offset `x`, and let `G = A H⁻¹ Aᵀ`. The rows of `L = G⁻¹ A H⁻¹` are test directions. They give the coefficient vector of the comparison contact forces from the original momentum equation
+
+~~~text
+k = G⁻¹ z + L m_c − L Σ_i (ΔN_iᵀ p_i + ΔT_iᵀ t_i)
+m_c = Fᵀ M (u_c − u_free).
+~~~
+
+Here `ΔN_i, ΔT_i` are the exact row differences after bilateral elimination. They enter the true slack, slip and momentum for the same motion and reactions. In a test direction, bound their summed momentum contribution by the proven cap on `Σ p_i` times the largest contact support `|ΔN_i·v| + μ||(ΔT_i)v||₂`. This uses both tangent components on the original disk. The B2 radius bounds each component of `G⁻¹ z` by that radius times `sqrt((G⁻¹)_jj)`. The 16 guide and upstop rows enter the exact B1 checks. Their strictly positive original slack forces both reactions to zero. The other eight normals and all their original tangent components enter the refinement.
+
+Number the axles 0 to 3 in comparison order. Let `P_g` be the sum of the normal impulses at axle `g` and `f_g` the sum of its lateral impulses. In zero-based coordinates, the exact comparison coefficients give
+
+~~~text
+k0 = P0 + P1 + P2 + P3
+k2 = −P0 + P1 + 2(P2 + P3)
+k4 = P2 + 3P3
+k5 = f0 + f3
+k6 = f1 − 3f3
+k7 = f2 + 3f3.
+~~~
+
+Nonnegativity then gives bounds on `P0`, `P3`, and `P1 + P2` with strictly positive lower endpoints. For instance, `P3 ≥ max(0, (3k4 − k0 − k2)/6)` and `P0 = (k0 − k2 + k4)/2 − P3`. The disks bound `6|f3| ≤ μ(P1 + P2) + |k6 − k7|`. The two roll momentum equations bound the car left/right normal differences by adding the possible `(19/10)f3` contribution. Each difference is strictly smaller than that car's proven normal load. Both sides of each car therefore include a loaded wheel.
+
+Within an axle, the comparison normal rows are the same mean plus or minus the car roll coordinate. The exact original targets and the shared paired row difference bound the roll value where either side can be loaded. Across each car, both sides must carry load, which brackets its roll coordinate. At each loaded axle the mean equals the maximum of the two adjusted targets by complementarity. This fixes the outer axle means to intervals. The pin fixes the difference of the inner means, and at least one inner axle carries load. The inner mean interval comes from the maximum of both lower constraints expressed in the same coordinate.
+
+If the shared lateral coordinate at an axle lies outside the interval of both original zero-slip locations, both original slips in that component have the same strict sign. The tangential impulses then have a common opposing lateral sign. The disk saturates at every loaded sliding wheel, so the axle's lateral force magnitude is at least `μ P_g − Σ |t_long|`. Here the individual longitudinal impulses are already bounded by their own momentum projections. At each outer axle this lower bound exceeds the admissible force magnitude, forcing its lateral coordinate into the zero-slip interval. At the two inner axles the articulated comparison relation fixes the lateral-coordinate difference as a function of the outer slips and both rolls. If their common free coordinate lies outside the hull of the two shifted zero-slip intervals, the inner slips have the same strict sign. The summed lateral force would then exceed the bound on `|k6 + k7|`. This proves the inner lateral enclosure even when an inner axle is unloaded. All zero-slip locations include the original center slip and the exact row-tail bound evaluated in the B2 region.
+
+For each longitudinal coordinate the projected impulse is affine in that coordinate with positive diagonal coefficient, an interval for the other coordinates, and the original force-tail error. The opposite signs of impulse and actual slip, or a zero of either, put the coordinate in the hull of its zero-force and zero-slip intervals. Two simultaneous sweeps suffice.
+
+### Vector enclosure and rounding
+
+The result is one interval for each of three axle means, two rolls, three lateral coordinates and eight longitudinal coordinates. The other axle mean and lateral coordinate are reconstructed by the exact articulation relations. The three world momentum components use a single linear map of these shared coordinates. The part of each observable orthogonal to the comparison span is evaluated by original momentum. Its comparison forces cancel exactly, leaving a constant shift and projected original row tails. The tool bounds the tails as a three-vector using each original Coulomb disk and the total normal impulse cap.
+
+The exact Gram matrix of the shared map bounds the Euclidean radius of the mapped box, and the component enclosure supplies a second Euclidean bound. For the L1 check, the tool bounds each of the eight signed XYZ sums through the same shared map and disks before taking their maximum. It includes the exact offset from the binary64 midpoint in each signed sum. For the Euclidean gate it adds an upward enclosure of the norm of that offset. The comparison radius is used for the preliminary velocity and row-error bounds. The refined impulse enclosure follows from the joint contact and momentum restrictions. [B2.1 verifier](../tools/ContactVerification/verify_entrance.py)
+
+## B2 bounds and frozen gates before refinement
 
 Radii below enclose every admissible solution about the exact B1 comparison center or its associated momentum observable. Displayed radius upper bounds are rounded outward. The B2 tool explicitly evaluates the error of the nearest binary64 center and conservatively compares twice the radius including that error with each frozen setting.
 
@@ -59,9 +116,11 @@ Pose capture reconstructs the start state from the checked-in fixture and record
 
 Whole-train linear impulse follows from testing original momentum with common translation. For angular impulse, a world unit rotation about the datum prescribes each body's COM velocity by the cross product with its moment arm, and its angular velocity through the captured orientation. Substitute the free coordinates from that virtual rotation into the exact lift. This makes bilateral virtual work exactly zero. For every original contact row compare the adjusted virtual work with the geometric moment `(wheelPoint − datum) × direction`. Bound their difference with the original Coulomb disks and the proven normal impulse cap. This accounts for imperfect rotational cancellation in the binary64 inputs and leaves bilateral reaction magnitudes out of the angular error bound.
 
-## Work limit, replay and next decision
+## Work limit and replay
 
-The maximum is 495 candidate comparison bases per payload, exactly 12 choose 8, plus one fixed-size exact setup and one B1 replay. Both payloads completed the budget, with 252 independent and 243 dependent bases each. The Python 3.12.10 command-line replay took 9.9 s symmetric and 11.1 s eccentric in this checkout. A shortened budget discards the partial basis envelope and keeps the B1 all-solutions ball, exercised with a one-basis cap. An initial screen of the symmetric case tested 256 positive-normal supports and left substantial uncertainty because normal and lateral forces share a reduced direction. The final proof uses sign-compatible corrections and omits numerical root iteration. [B2 regression tests](../tools/ContactVerification/test_verify_entrance.py)
+The B2 maximum is 495 candidate comparison bases per payload, exactly 12 choose 8, plus one fixed-size exact setup and one B1 replay. Both payloads completed the budget, with 252 independent and 243 dependent bases each. The original B2 Python 3.12.10 command-line replay took 9.9 s symmetric and 11.1 s eccentric in this checkout. A shortened budget discards the partial basis envelope and keeps the B1 all-solutions ball, exercised with a one-basis cap. An initial B2 screen of the symmetric case tested 256 positive-normal supports and left substantial uncertainty because normal and lateral forces share a reduced direction. The B2 proof uses sign-compatible corrections and omits numerical root iteration.
+
+B2.1 adds 16 coordinate projections, one normal and lateral interval pass, two sweeps over eight longitudinal coordinates, three observable remainder projections, and eight signed XYZ sums per payload. In the recorded command-line replay with focused Python regressions running concurrently, the refinement took 0.118 s symmetric and 0.145 s eccentric. The full B1 through B2.1 replays took 15.423 s and 17.176 s respectively. A one-basis limit returned `work_exhausted` and skipped the B2.1 refinement for both payloads. [Regression tests](../tools/ContactVerification/test_verify_entrance.py)
 
 Run from the permanent SDK checkout.
 
@@ -79,6 +138,13 @@ foreach ($configuration in 'Debug', 'Release') {
 
 For pose replay, point `QD_B2_POSE_DIRECTORY` at a fresh ignored directory and filter the SDK test to `FrozenEntrancePoseTests`. Each sidecar uses create-new mode. Compare the fresh SHA-256 values against the checked-in files. The capture path is independent of the original archive path.
 
-The focused suite passed 119 tests in Debug and in Release with zero failures and skips. It includes the duplicate and stricter dependent normal cases, an interval-verified irrational sliding root, distinct yaw roots, failed witness and exhausted-work handling, and both 1 ms production entrance replays. The B1 Python suite passed four tests and the B2 Python suite passed six, including an exactly nonzero ill-conditioned tail, publication rounding at a gate, and early budget exhaustion. The SDK replay used 1,843,514 and 1,882,308 units of the existing 5,000,000-operation limit. Both replay diagnostics reject exact normal complementarity at row 1 and return no state or impulse.
+The B2.1 focused suite passed 119 tests in Debug and 119 in Release with zero failures and skips. It includes the duplicate and stricter dependent normal cases, an interval-verified irrational sliding root, distinct yaw roots, failed witness and exhausted-work handling, and both 1 ms production entrance replays. The B1 Python suite passed four tests and the B2/B2.1 suite passed seven, including the archived refined gates, the joint disk support for the original row tails, publication rounding at a gate, and early budget exhaustion. The SDK replay used 1,843,514 and 1,882,308 units of the existing 5,000,000-operation limit. Both replay diagnostics reject exact normal complementarity at row 1 and return no state or impulse.
 
-The remaining decision is whether to authorize an observable-specific dual or interval refinement for the three components of total linear impulse at the same two entrances. The current proof bounds a mass ball enclosing the corrected motion. Its projection is wide because it allows combinations of normal and lateral right-hand sides and ball directions that may be incompatible with the original contact signs and momenta. The most direct next check is to optimize common-translation momentum within the verified small velocity region, retaining original slack and slip signs and their shared row errors. A distinct feasible witness or an all-solutions enclosure would resolve different questions. No smaller production step, dynamic shared-bogie or curved-course qualification was performed.
+## Evidence and next decision
+
+- **Existence.** The B1 strict-point proof establishes at least one exact solution of each set of archived equations.
+- **All-solutions bounds.** B2 bounds the frozen body velocities and the angular resultant about the common datum. B2.1 bounds the whole-train linear resultant for every exact solution and independently passes the frozen publication threshold. The previous linear bound was conservative overestimation relative to that threshold.
+- **Exact uniqueness and reactions.** Exact motion uniqueness and the running-wheel reaction split remain unresolved. The guide and upstop reactions are identically zero.
+- **Production acceptance.** The research verification is independent of the production certificate. The current certificate still requires integration work and the focused SDK replay still rejects both steps.
+
+The next decision is whether to authorize a production certificate path for the same two archived systems that establishes feasibility and validates the all-solutions enclosures under the existing publication rules. A production change should retain the original-row admission checks and demonstrate an accepted SDK replay within its work limit. B2.1 covers only the two frozen 1 ms entrances.
