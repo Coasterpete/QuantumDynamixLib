@@ -2,6 +2,8 @@
 
 The local M4 branch starts at the consolidated roadmap checkpoint `694116f`. The SDK keeps its CPU binary64 geometry and the existing frozen rigid Coulomb law. The kinematic APIs operate on fixed geometry and explicit guide and attachment inputs. [Development roadmap](DevelopmentRoadmap.md#m4--physics-and-vehicle-mechanics)
 
+The subsequent managed C# refinement reduced station and wheel-path allocations and roughly halved elapsed time for the two archived production entrance checks. Both entrances still return `UnresolvedMotion` after all 495 comparison bases. The refinement report records the matched workloads, precise scope and remaining paired-load and lateral-slip proof requirements. The measurements below describe the original M4 checkpoint. [Managed performance refinement](ManagedPerformanceRefinement.md)
+
 ## Frozen contact verification
 
 The production certificate still tries its exact working-set and interval sliding paths. The comparison fallback uses the normal solver's velocity and nonnegative impulses as a comparison seed. It corrects the seed velocity onto the exact bilateral affine space. A strict point has margin `γ = min(sᵢ − μ ||Tᵢ u||₂) > 0` across the original contact rows. The B1 argument then proves existence and caps the sum of normal impulses by `||u* − u_free||²_M / (4γ)`. The code proposes signed common translations and checks each trial margin using the exact rows. [B1 existence and preliminary bound](B1ContactFormulationResearch.md#2-independent-exact-entrance-results) · [C# comparison](../QuantumDynamix.Physics/ExactCoulombComparison.cs)

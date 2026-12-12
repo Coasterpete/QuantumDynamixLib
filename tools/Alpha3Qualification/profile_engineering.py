@@ -129,7 +129,7 @@ def main():
              "entrance": ENTRANCE, "operations": OPERATIONS}.get(args.workload, PREVIEW)
     if args.workload == "entrance":
         source = "Physics/ExactCoulombCertificate"
-        if "private static Rational MultiplyReduced(" in (repo / f"QuantumDynamix.{source}.cs").read_text():
+        if "private static Rational MultiplyReduced(" in (repo / f"QuantumDynamix.{source}.cs").read_text(encoding="utf-8-sig"):
             hooks = hooks + [(source, "Cross-cancelled products", r"private static Rational MultiplyReduced\([^{]+\{"),
                              (source, "Exact sums", r"public static Rational operator \+\(Rational a, Rational b\)\s*\{")]
         else:
@@ -169,12 +169,12 @@ def main():
     targets.write_text("""<Project><ItemGroup Condition="'$(MSBuildProjectName)' == 'QuantumDynamixLib'">"""
         + "\n".join(items) + "</ItemGroup></Project>", encoding="utf-8")
     if args.workload in ("entrance", "operations"):
-        test = ("ProductionCoulombCertificateDoesNotPublishUnprovedEntranceReactions" if args.workload == "entrance"
-                else "BetaOperatingTimelineTests")
+        test = ("FullyQualifiedName~ProductionCoulombCertificateDoesNotPublishUnprovedEntranceReactions"
+                if args.workload == "entrance" else "FullyQualifiedName~BetaOperatingTimelineTests|FullyQualifiedName~EngineeringRecordTests")
         runtime = os.environ | {"QUANTUM_ENGINEERING_PROFILE": str(out / "phases.csv")}
         subprocess.run(["dotnet", "test", "QuantumDynamix.Tests/QuantumDynamix.Tests.csproj", "-c", "Release",
             "--artifacts-path", str(out / "sdk"), f"-p:CustomAfterMicrosoftCommonTargets={targets}",
-            "--filter", f"FullyQualifiedName~{test}",
+            "--filter", test,
             "--results-directory", str(out), f"--logger=trx;LogFileName={args.workload}.trx"], cwd=repo, env=runtime, check=True)
         print((out / "phases.csv").read_text())
         return
