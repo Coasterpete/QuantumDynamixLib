@@ -527,8 +527,35 @@ public sealed class WheelRailContactTests
         Assert.IsTrue(result.Diagnostics.PositionProjectionIterations > 0);
         Assert.IsTrue(result.NumericalCorrections.Any(c => c.PositionChange.Length > 0));
         Assert.IsTrue(result.Diagnostics.MomentumRelativeResidual <= Controls.Joints.LinearSolveTolerance);
+        Vector3d datum = new(5, 1, 2);
+        var balance = result.MeasureNumericalProjection(datum);
+        var before = Measure(result.UnprojectedState);
+        var after = Measure(result.State);
+        TestMath.Near(after.Linear - before.Linear, balance.WorldLinearMomentumChange, 1e-13);
+        TestMath.Near(after.Angular - before.Angular, balance.WorldAngularMomentumChange, 1e-13);
+        Assert.AreEqual(after.Energy - before.Energy, balance.KineticEnergyChange, 1e-13);
+        var requery = WheelRailContactGeometry.Query(system, result.State, Controls.Geometry).Contacts;
+        Assert.HasCount(result.AcceptedContacts.Count, requery);
+        TestMath.Near(requery[0].WheelPoint, result.AcceptedContacts[0].WheelPoint, 1e-12);
+        Assert.AreEqual(requery[0].Gap, result.AcceptedContacts[0].Gap, 1e-12);
         // Numerical corrections are not retroactively included in the start-configuration impulse.
         Assert.AreEqual(30, result.ContactImpulses[0].AverageForce.Z, 1e-6);
+
+        (Vector3d Linear, Vector3d Angular, double Energy) Measure(MultibodyState snapshot)
+        {
+            Vector3d linear = default, angular = default;
+            double energy = 0;
+            for (int i = 0; i < snapshot.Bodies.Count; i++)
+            {
+                var body = snapshot.Bodies[i];
+                var mass = system.Dynamics.Bodies[i];
+                Vector3d momentum = body.LinearVelocity * mass.Mass;
+                linear += momentum;
+                angular += Vector3d.Cross(body.Pose.Position - datum, momentum) + RigidBodyDynamics.AngularMomentum(mass, body);
+                energy += RigidBodyDynamics.KineticEnergy(mass, body);
+            }
+            return (linear, angular, energy);
+        }
     }
 
     [TestMethod]

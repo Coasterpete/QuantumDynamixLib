@@ -10,7 +10,7 @@ namespace QuantumDynamix.Physics;
 // The binary64 rows and data of one frozen discrete problem are treated as exact inputs.
 // An ordinary numerical solve proposes a working set. Exact algebra then certifies an
 // admissible frictionless or sticking witness and a sufficient all-solutions bound.
-internal sealed class ExactCoulombCertificate(int workLimit)
+internal sealed partial class ExactCoulombCertificate(int workLimit)
 {
     private int used;
 
@@ -35,7 +35,8 @@ internal sealed class ExactCoulombCertificate(int workLimit)
 
     internal CertifiedImpulseData? Recover(MultibodySystem system,
         double[] free, double[,] normals, double[,] tangents, int equalities, double[] lower, double[] approximateImpulses,
-        double coefficient, ContactSolverSettings settings, Action<string>? inspectRegime = null)
+        double coefficient, ContactSolverSettings settings, Action<string>? inspectRegime = null,
+        double[]? approximateVelocity = null)
     {
         var problem = new FrozenRows(this, system, free, normals, tangents, equalities, lower);
         int[] seed = PositiveNormals(approximateImpulses, equalities);
@@ -77,7 +78,9 @@ internal sealed class ExactCoulombCertificate(int workLimit)
                 if (RecoveredNormalSeed is { } proposed) { sliding.Add((trial.Active, proposed)); }
             }
         }
-        return RecoverSliding(problem, sliding, coefficient, settings);
+        var slidingProof = RecoverSliding(problem, sliding, coefficient, settings);
+        if (slidingProof.HasValue || FoundDistinctMotion || approximateVelocity is null) { return slidingProof; }
+        return VerifyComparison(problem, system, approximateVelocity, approximateImpulses, coefficient, settings);
     }
 
     private static int[] PositiveNormals(double[] approximateImpulses, int equalities) =>
@@ -556,6 +559,42 @@ internal sealed class ExactCoulombCertificate(int workLimit)
             for (int i = 0; i < coefficients.Length; i++) { proof.Add(result, bilateralResponse[i], -coefficients[i]); }
             responses.Add(row, result);
             return result;
+        }
+
+        internal Rational[] CloseBilateralVelocity(double[] seed)
+        {
+            proof.Charge(seed.Length);
+            Rational[] velocity = seed.Select(Rational.FromDouble).ToArray();
+            Rational[] correction = proof.Solve(bilateralFactor, Enumerable.Range(0, Equalities)
+                .Select(i => Target[i] - At(i, velocity)).ToArray());
+            for (int i = 0; i < correction.Length; i++) { proof.Add(velocity, bilateralResponse[i], correction[i]); }
+            return velocity;
+        }
+
+        internal Rational AngularDualNorm(int body)
+        {
+            // Upper eigenvalue bound for the angular block of the inverse mass
+            // projected onto the exact bilateral nullspace.
+            int first = 6 * body + 3;
+            Rational[] full = InverseInertias[body];
+            Rational[][] block = [[full[0], full[1], full[2]], [full[1], full[3], full[4]], [full[2], full[4], full[5]]];
+            proof.Charge(9L * Equalities);
+            var rhs = Enumerable.Range(0, 3)
+                .Select(j => bilateralResponse.Select(response => response[first + j]).ToArray()).ToArray();
+            Rational largest = default;
+            for (int i = 0; i < 3; i++)
+            {
+                Rational[] coefficients = proof.Solve(bilateralFactor, (Rational[])rhs[i].Clone());
+                Rational rowSum = default;
+                for (int j = 0; j < 3; j++)
+                {
+                    Rational value = block[i][j];
+                    for (int k = 0; k < Equalities; k++) { value -= rhs[j][k] * coefficients[k]; }
+                    rowSum += value.Abs();
+                }
+                largest = Rational.Max(largest, rowSum);
+            }
+            return largest.SqrtUpper();
         }
     }
 

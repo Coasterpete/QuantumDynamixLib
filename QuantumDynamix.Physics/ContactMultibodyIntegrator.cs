@@ -47,8 +47,8 @@ public static class ContactMultibodyIntegrator
 
     /// <summary>Tries to prove uniqueness or bound the post-impulse velocity for the supplied frozen Coulomb contact rows.</summary>
     /// <remarks>The unilateral lower targets and free motion are the same discrete inputs used by this integrator.
-    /// On success, verification establishes an admissible frictionless, sticking or sliding solution and a sufficient
-    /// all-solutions bound. Poses and simulation time do not advance. Coverage between poses and omitted
+    /// On success, verification establishes existence and an all-solutions bound for the frozen equations.
+    /// Poses and simulation time do not advance. Coverage between poses and omitted
     /// candidates must be assessed separately before using this certificate in a simulation step.</remarks>
     public static CoulombImpulseCertificate CertifyCoulombImpulse(WheelRailContactSystem system, MultibodyState state,
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
@@ -62,7 +62,7 @@ public static class ContactMultibodyIntegrator
         {
             var trial = AssembleFrozenImpulse(system, state, time, step, evaluateLoads, settings);
             var proof = certificate.Recover(system.Dynamics, trial.Free, trial.Rows, trial.Tangents, trial.Equalities,
-                trial.Lower, trial.Candidate.Multipliers, friction.Coefficient, settings);
+                trial.Lower, trial.Candidate.Multipliers, friction.Coefficient, settings, approximateVelocity: trial.Candidate.Values);
             return proof is { } verified
                 ? new(verified.Unique ? CoulombImpulseStatus.ProvenUniqueMotion : CoulombImpulseStatus.BoundedMotion,
                     certificate.WorkUsed, state: WithVelocities(state, verified.Velocity), resultant: verified.Resultant,
@@ -238,7 +238,7 @@ public static class ContactMultibodyIntegrator
                 (raw.Pose.Orientation.Conjugated() * final.Pose.Orientation).Normalized(),
                 final.LinearVelocity - raw.LinearVelocity, final.BodyAngularVelocity - raw.BodyAngularVelocity);
         }
-        return new(accepted, impulses, acceptedContacts, jointImpulses, revoluteImpulses, averageLoads, corrections,
+        return new(dynamics, accepted, predicted, impulses, acceptedContacts, jointImpulses, revoluteImpulses, averageLoads, corrections,
             new(solve.Iterations, projectionIterations, acceptedContacts.Length == 0 ? 0 : acceptedContacts.Min(c => c.Gap),
                 gap, slip, solve.FeasibilityError, solve.NegativeImpulse, solve.ComplementarityError,
                 solve.LinearError, solve.MomentumError, solve.MinimumPivot)

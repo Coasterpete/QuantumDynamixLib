@@ -84,10 +84,21 @@ public readonly record struct ContactStepDiagnostics(int ActiveSetIterations, in
     public double ScaledVelocityViolation { get; internal init; }
 }
 
+/// <summary>Changes introduced by numerical endpoint projection about the specified world datum.</summary>
+/// <param name="WorldMomentDatum">World point used for angular momentum, in metres.</param>
+/// <param name="WorldLinearMomentumChange">Accepted minus predicted linear momentum, in N·s.</param>
+/// <param name="WorldAngularMomentumChange">Accepted minus predicted angular momentum about the datum, in N·m·s.</param>
+/// <param name="KineticEnergyChange">Accepted minus predicted kinetic energy, in joules.</param>
+public readonly record struct ContactProjectionBalance(Vector3d WorldMomentDatum, Vector3d WorldLinearMomentumChange,
+    Vector3d WorldAngularMomentumChange, double KineticEnergyChange);
+
 public sealed class ContactStepResult
 {
+    private readonly MultibodySystem dynamics;
     internal bool ReactionRankResolved { get; }
     public MultibodyState State { get; }
+    /// <summary>Predicted endpoint after the physical impulse and pose advance, before endpoint projection.</summary>
+    public MultibodyState UnprojectedState { get; }
     /// <summary>Geometry at the impulse solve (start configuration), not relocated endpoint impulses.</summary>
     public ReadOnlyCollection<WheelRailContactImpulse> ContactImpulses { get; }
     public ReadOnlyCollection<WheelRailContactSample> AcceptedContacts { get; }
@@ -98,11 +109,14 @@ public sealed class ContactStepResult
     public ReadOnlyCollection<BodyProjectionCorrection> NumericalCorrections { get; }
     public ContactStepDiagnostics Diagnostics { get; }
 
-    internal ContactStepResult(MultibodyState state, WheelRailContactImpulse[] contacts,
+    internal ContactStepResult(MultibodySystem dynamics, MultibodyState state, MultibodyState unprojectedState,
+        WheelRailContactImpulse[] contacts,
         WheelRailContactSample[] accepted, SphericalJointImpulse[] joints, RevoluteJointImpulse[] revoluteJoints, RigidBodyLoads[] averageLoads,
         BodyProjectionCorrection[] corrections, ContactStepDiagnostics diagnostics, bool reactionRankResolved = true)
     {
+        this.dynamics = dynamics;
         State = state;
+        UnprojectedState = unprojectedState;
         ContactImpulses = Array.AsReadOnly(contacts);
         AcceptedContacts = Array.AsReadOnly(accepted);
         JointImpulses = Array.AsReadOnly(joints);
@@ -111,6 +125,30 @@ public sealed class ContactStepResult
         NumericalCorrections = Array.AsReadOnly(corrections);
         Diagnostics = diagnostics;
         ReactionRankResolved = reactionRankResolved;
+    }
+
+    /// <summary>Measures the momentum and kinetic energy changes due to endpoint pose and velocity correction.</summary>
+    /// <remarks>Uses the same masses and body inertias as the step. Choose a datum near the modeled bodies
+    /// to limit cancellation in world moment arms. The energy change accounts for kinetic energy only.</remarks>
+    public ContactProjectionBalance MeasureNumericalProjection(Vector3d worldMomentDatum)
+    {
+        Vector3d linear = default, angular = default;
+        double energy = 0;
+        for (int i = 0; i < dynamics.Bodies.Count; i++)
+        {
+            RigidBodyMassProperties mass = dynamics.Bodies[i];
+            RigidBodyState before = UnprojectedState.Bodies[i], after = State.Bodies[i];
+            Vector3d deltaP = mass.Mass * (after.LinearVelocity - before.LinearVelocity);
+            linear += deltaP;
+            angular += RigidBodyDynamics.AngularMomentum(mass, after) - RigidBodyDynamics.AngularMomentum(mass, before)
+                + Vector3d.Cross(before.Pose.Position - worldMomentDatum, deltaP)
+                + Vector3d.Cross(after.Pose.Position - before.Pose.Position, mass.Mass * after.LinearVelocity);
+            energy += 0.5 * (Vector3d.Dot(after.LinearVelocity + before.LinearVelocity, deltaP)
+                + Vector3d.Dot(after.BodyAngularVelocity + before.BodyAngularVelocity,
+                    mass.BodyInertia * (after.BodyAngularVelocity - before.BodyAngularVelocity)));
+        }
+        if (!double.IsFinite(energy)) { throw new ArithmeticException("Projection energy exceeds the finite double range."); }
+        return new(worldMomentDatum, linear, angular, energy);
     }
 }
 
@@ -138,6 +176,10 @@ public sealed class FrictionlessContactMotionStep
     }
 
     public MultibodyState State => step.State;
+    /// <inheritdoc cref="ContactStepResult.UnprojectedState"/>
+    public MultibodyState UnprojectedState => step.UnprojectedState;
+    /// <inheritdoc cref="ContactStepResult.MeasureNumericalProjection"/>
+    public ContactProjectionBalance MeasureNumericalProjection(Vector3d worldMomentDatum) => step.MeasureNumericalProjection(worldMomentDatum);
     public ReadOnlyCollection<WheelRailContactSample> AcceptedContacts => step.AcceptedContacts;
     public ReadOnlyCollection<BodyProjectionCorrection> NumericalCorrections => step.NumericalCorrections;
     public ContactStepDiagnostics Diagnostics => step.Diagnostics;
