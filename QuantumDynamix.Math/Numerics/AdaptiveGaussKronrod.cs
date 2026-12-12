@@ -14,13 +14,26 @@ public sealed class QuadratureSettings
     public QuadratureSettings(double absoluteTolerance = 1e-8, double relativeTolerance = 1e-10,
         int maximumDepth = 20, int maximumEvaluations = 100000)
     {
-        if (!double.IsFinite(absoluteTolerance) || absoluteTolerance <= 0 || !double.IsFinite(relativeTolerance)
-            || relativeTolerance < 0 || relativeTolerance >= 1 || maximumDepth < 1 || maximumEvaluations < 15)
-        { throw new ArgumentOutOfRangeException(nameof(absoluteTolerance), "Supply positive finite absolute tolerance and valid quadrature limits."); }
+        Validate(absoluteTolerance, relativeTolerance, maximumDepth, maximumEvaluations);
         AbsoluteTolerance = absoluteTolerance;
         RelativeTolerance = relativeTolerance;
         MaximumDepth = maximumDepth;
         MaximumEvaluations = maximumEvaluations;
+    }
+
+    internal QuadratureLimits Limits => new(AbsoluteTolerance, RelativeTolerance, MaximumDepth, MaximumEvaluations);
+
+    internal QuadratureLimits WithTolerances(double absoluteTolerance, double relativeTolerance)
+    {
+        Validate(absoluteTolerance, relativeTolerance, MaximumDepth, MaximumEvaluations);
+        return new(absoluteTolerance, relativeTolerance, MaximumDepth, MaximumEvaluations);
+    }
+
+    private static void Validate(double absoluteTolerance, double relativeTolerance, int maximumDepth, int maximumEvaluations)
+    {
+        if (!double.IsFinite(absoluteTolerance) || absoluteTolerance <= 0 || !double.IsFinite(relativeTolerance)
+            || relativeTolerance < 0 || relativeTolerance >= 1 || maximumDepth < 1 || maximumEvaluations < 15)
+        { throw new ArgumentOutOfRangeException(nameof(absoluteTolerance), "Supply positive finite absolute tolerance and valid quadrature limits."); }
     }
 }
 
@@ -39,6 +52,8 @@ public sealed class NumericalConvergenceException : InvalidOperationException
 /// <summary>Adaptive embedded 7/15 Gaussian-Kronrod quadrature with estimated errors.</summary>
 public static class AdaptiveGaussKronrod
 {
+    private static readonly QuadratureLimits DefaultLimits = new QuadratureSettings().Limits;
+
     internal static IEnumerable<(double Argument, double Weight)> WeightedNodes(double a, double b) =>
         GaussKronrod.WeightedNodes(a, b);
 
@@ -46,7 +61,11 @@ public static class AdaptiveGaussKronrod
         QuadratureSettings? settings = null) => Integrate(function, minimum, maximum, settings, null);
 
     internal static QuadratureResult Integrate(Func<double, double> function, double minimum, double maximum,
-        QuadratureSettings? settings, List<QuadratureLeaf>? adaptiveLeaves)
+        QuadratureSettings? settings, List<QuadratureLeaf>? adaptiveLeaves) =>
+        Integrate(function, minimum, maximum, settings?.Limits ?? DefaultLimits, adaptiveLeaves);
+
+    internal static QuadratureResult Integrate(Func<double, double> function, double minimum, double maximum,
+        QuadratureLimits limits, List<QuadratureLeaf>? adaptiveLeaves = null)
     {
         ArgumentNullException.ThrowIfNull(function);
         Check.Finite(minimum, nameof(minimum));
@@ -54,16 +73,13 @@ public static class AdaptiveGaussKronrod
         if (minimum == maximum) { return new(0, 0, 0, 0); }
         if (minimum > maximum)
         {
-            QuadratureResult reversed = Integrate(function, maximum, minimum, settings);
+            QuadratureResult reversed = Integrate(function, maximum, minimum, limits);
             return reversed with { Value = -reversed.Value };
         }
         Check.Interval(minimum, maximum);
-        settings ??= new();
         try
         {
-            Integral result = GaussKronrod.Integrate(function, minimum, maximum,
-                new(settings.AbsoluteTolerance, settings.RelativeTolerance, settings.MaximumDepth, settings.MaximumEvaluations),
-                adaptiveLeaves);
+            Integral result = GaussKronrod.Integrate(function, minimum, maximum, limits, adaptiveLeaves);
             return new(result.Value, result.EstimatedAbsoluteError, result.Evaluations, result.Subintervals);
         }
         catch (KernelConvergenceException ex)

@@ -127,10 +127,10 @@ internal sealed class KernelComposition : IKernelFunction
         }
         bool atInnerJoin = Inner.Breakpoints.Contains(argument);
         FunctionApproach from = preceding is CompositionContact p && (!atInnerJoin || side != KernelSide.Right)
-            && !Inner.Breakpoints.Any(x => x > p.Coordinate && x < argument)
+            && !HasInnerBreakpointBetween(p.Coordinate, argument)
             ? p.Right : FunctionApproach.Unspecified;
         FunctionApproach to = following is CompositionContact n && (!atInnerJoin || side != KernelSide.Left)
-            && !Inner.Breakpoints.Any(x => x > argument && x < n.Coordinate)
+            && !HasInnerBreakpointBetween(argument, n.Coordinate)
             ? n.Left : FunctionApproach.Unspecified;
         if (from != FunctionApproach.Unspecified && to != FunctionApproach.Unspecified && from != to)
         { throw new InvalidOperationException("The composition has conflicting approaches to an outer breakpoint."); }
@@ -141,6 +141,16 @@ internal sealed class KernelComposition : IKernelFunction
             FunctionApproach.On => new(Outer.Evaluate(inner.Value).Value),
             _ => throw new InvalidOperationException("The composition requires an approach certificate at this outer breakpoint.")
         };
+    }
+
+    private bool HasInnerBreakpointBetween(double start, double end)
+    {
+        IReadOnlyList<double> points = Inner.Breakpoints;
+        for (int i = 0; i < points.Count; i++)
+        {
+            if (points[i] > start && points[i] < end) { return true; }
+        }
+        return false;
     }
 
     private void CheckLimit(CompositionContact entry, KernelSide side, FunctionApproach approach)

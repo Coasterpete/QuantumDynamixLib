@@ -12,6 +12,8 @@ public static partial class NonlinearOptimizer
         internal NonlinearOptimizationStatus BestStatus { get; private set; }
         internal int Iterations { get; set; }
         private int evaluations;
+        private double[]? objectiveBuffer, equalityBuffer, inequalityBuffer;
+        private double[,]? emptyConstraintJacobian;
 
         internal NonlinearOptimizationResult Report(NonlinearOptimizationStatus status, Point? point) =>
             new(status, point?.Variables, point != null && IsFeasible(point), point?.Objective ?? double.PositiveInfinity,
@@ -82,14 +84,25 @@ public static partial class NonlinearOptimizer
         {
             int n = point.Variables.Length;
             var objective = new double[Problem.ResidualCount, n];
-            var equalities = new double[Problem.EqualityCount, n];
-            var inequalities = new double[Problem.InequalityCount, n];
+            var equalities = ConstraintJacobian(Problem.EqualityCount, n);
+            var inequalities = ConstraintJacobian(Problem.InequalityCount, n);
             if (Problem.Differentiate != null)
             {
                 Charge(false);
-                double[] objectiveFlat = Uninitialized(checked(Problem.ResidualCount * n));
-                double[] equalityFlat = Uninitialized(checked(Problem.EqualityCount * n));
-                double[] inequalityFlat = Uninitialized(checked(Problem.InequalityCount * n));
+                const int stackLimit = 64;
+                int objectiveLength = checked(Problem.ResidualCount * n);
+                int equalityLength = checked(Problem.EqualityCount * n);
+                int inequalityLength = checked(Problem.InequalityCount * n);
+                Span<double> objectiveFlat = objectiveLength <= stackLimit ? stackalloc double[objectiveLength]
+                    : (objectiveBuffer ??= new double[objectiveLength]);
+                Span<double> equalityFlat = equalityLength <= stackLimit ? stackalloc double[equalityLength]
+                    : (equalityBuffer ??= new double[equalityLength]);
+                Span<double> inequalityFlat = inequalityLength <= stackLimit ? stackalloc double[inequalityLength]
+                    : (inequalityBuffer ??= new double[inequalityLength]);
+                // A callback must supply every entry on every successful evaluation.
+                objectiveFlat.Fill(double.NaN);
+                equalityFlat.Fill(double.NaN);
+                inequalityFlat.Fill(double.NaN);
                 if (Problem.Differentiate(point.Variables, objectiveFlat, equalityFlat, inequalityFlat))
                 {
                     CopyScaledJacobian(objectiveFlat, objective);
@@ -139,7 +152,10 @@ public static partial class NonlinearOptimizer
             return Evaluate(perturbed);
         }
 
-        private void CopyScaledJacobian(double[] source, double[,] result)
+        private double[,] ConstraintJacobian(int rows, int columns) => rows == 0
+            ? (emptyConstraintJacobian ??= new double[0, columns]) : new double[rows, columns];
+
+        private void CopyScaledJacobian(ReadOnlySpan<double> source, double[,] result)
         {
             int n = Problem.Variables.Count;
             for (int row = 0; row < result.GetLength(0); row++)
@@ -175,6 +191,7 @@ public static partial class NonlinearOptimizer
 
         private static double[] Uninitialized(int count)
         {
+            if (count == 0) { return Array.Empty<double>(); }
             var values = new double[count];
             Array.Fill(values, double.NaN);
             return values;

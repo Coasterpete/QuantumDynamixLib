@@ -52,16 +52,15 @@ public static class KinematicHingePlacement
 
         if (cancellationToken.IsCancellationRequested) { return new(ArticulatedPlacementStatus.Cancelled, null, null, null, 0); }
         int count = targets.Count;
-        var points = new KinematicGuideTarget[count];
-        var childOffsets = new Vector3d[count];
-        var parentOffsets = new Vector3d[count];
+        var guides = new (KinematicGuideTarget Point, Vector3d ChildOffset, Vector3d ParentOffset)[count];
         double scale = 0;
         for (int i = 0; i < count; i++)
         {
-            points[i] = targets[i];
-            childOffsets[i] = childLocalAttachment.InverseTransformPoint(points[i].ChildLocalPoint);
-            parentOffsets[i] = parentWorldAttachment.InverseTransformPoint(points[i].WorldPoint);
-            scale = System.Math.Max(scale, new Vector3d(0, childOffsets[i].Y, childOffsets[i].Z).Length);
+            KinematicGuideTarget point = targets[i];
+            Vector3d childOffset = childLocalAttachment.InverseTransformPoint(point.ChildLocalPoint);
+            Vector3d parentOffset = parentWorldAttachment.InverseTransformPoint(point.WorldPoint);
+            guides[i] = (point, childOffset, parentOffset);
+            scale = System.Math.Max(scale, new Vector3d(0, childOffset.Y, childOffset.Z).Length);
         }
         if (scale <= positionToleranceMetres) { return new(ArticulatedPlacementStatus.Ambiguous, null, null, null, 0); }
 
@@ -72,7 +71,7 @@ public static class KinematicHingePlacement
                 Quaterniond rotation = Quaterniond.FromAxisAngle(Vector3d.UnitX, angle[0]);
                 for (int i = 0; i < count; i++)
                 {
-                    Vector3d r = (rotation.Rotate(childOffsets[i]) - parentOffsets[i]) / scale;
+                    Vector3d r = (rotation.Rotate(guides[i].ChildOffset) - guides[i].ParentOffset) / scale;
                     (residual[3 * i], residual[3 * i + 1], residual[3 * i + 2]) = (r.X, r.Y, r.Z);
                 }
                 return true;
@@ -82,7 +81,7 @@ public static class KinematicHingePlacement
                 Quaterniond rotation = Quaterniond.FromAxisAngle(Vector3d.UnitX, angle[0]);
                 for (int i = 0; i < count; i++)
                 {
-                    Vector3d d = Vector3d.Cross(Vector3d.UnitX, rotation.Rotate(childOffsets[i])) / scale;
+                    Vector3d d = Vector3d.Cross(Vector3d.UnitX, rotation.Rotate(guides[i].ChildOffset)) / scale;
                     (derivative[3 * i], derivative[3 * i + 1], derivative[3 * i + 2]) = (d.X, d.Y, d.Z);
                 }
                 return true;
@@ -98,7 +97,7 @@ public static class KinematicHingePlacement
             * childLocalAttachment.Orientation.Conjugated()).Normalized();
         var pose = new RigidPose3d(parentWorldAttachment.Position - orientation.Rotate(childLocalAttachment.Position), orientation);
         double maximumResidual = 0;
-        foreach (var point in points)
+        foreach (var (point, _, _) in guides)
         { maximumResidual = System.Math.Max(maximumResidual, (pose.TransformPoint(point.ChildLocalPoint) - point.WorldPoint).Length); }
         if (maximumResidual > positionToleranceMetres
             || (pose.TransformPoint(childLocalAttachment.Position) - parentWorldAttachment.Position).Length > positionToleranceMetres)

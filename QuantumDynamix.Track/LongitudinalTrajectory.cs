@@ -134,16 +134,8 @@ public sealed partial class LongitudinalTrajectory
             double fraction = span / duration;
             double velocityTolerance = velocityQuadratureBudget * fraction;
             double stationTolerance = Settings.StationAbsoluteToleranceMetres / 4 * fraction;
-            QuadratureResult velocityChange, displacement;
-            if (work.TryZeroTimePreviewPanels(in panel, end, velocityTolerance, stationTolerance, out var zero))
-            {
-                velocityChange = displacement = zero;
-            }
-            else
-            {
-                velocityChange = work.Integrate(panel, end, velocityTolerance, AccelerationAt);
-                displacement = work.Integrate(panel, end, stationTolerance, coordinate => (end - coordinate) * AccelerationAt(coordinate));
-            }
+            var (velocityChange, displacement) = work.TryZeroTimePanels(in panel, end, velocityTolerance, stationTolerance, out var zero)
+                ? (zero, zero) : IntegrateChanges(panel, end, velocityTolerance, stationTolerance, work);
 
             double drift = span * prefix.Velocity.Value;
             Accumulated velocity = prefix.Velocity.Add(velocityChange.Value);
@@ -166,7 +158,15 @@ public sealed partial class LongitudinalTrajectory
                     "The accumulated station or velocity error estimate exceeds its absolute budget.", error: error);
             }
             return next;
+        }
 
+        private static (QuadratureResult Velocity, QuadratureResult Displacement) IntegrateChanges(TrajectoryPanel panel,
+            double end, double velocityTolerance, double stationTolerance, TrajectoryWork work)
+        {
+            QuadratureResult velocity = work.Integrate(panel, end, velocityTolerance, AccelerationAt);
+            QuadratureResult displacement = work.Integrate(panel, end, stationTolerance,
+                coordinate => (end - coordinate) * AccelerationAt(coordinate));
+            return (velocity, displacement);
             double AccelerationAt(double coordinate) => work.EvaluateCharged(coordinate, in panel).Value;
         }
     }

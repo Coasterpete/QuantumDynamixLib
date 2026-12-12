@@ -19,6 +19,7 @@ public sealed class TrackDistanceMap
     private readonly double[] heartStations;
     private readonly double[] stations;
     private readonly double[] errors;
+    private readonly Func<double, double> rightSpeed;
     public string? RailId { get; }
     public bool IsSpine => RailId is null;
     public QuadratureSettings Settings { get; }
@@ -33,6 +34,7 @@ public sealed class TrackDistanceMap
     {
         this.geometry = geometry;
         RailId = railId;
+        rightSpeed = s => Speed(s, EvaluationSide.Right);
         Settings = settings ?? new();
         heartStations = geometry.Breakpoints.Prepend(0).Append(geometry.HeartlineLength).ToArray();
         stations = new double[heartStations.Length];
@@ -108,9 +110,9 @@ public sealed class TrackDistanceMap
     private QuadratureResult Integrate(double a, double b)
     {
         if (a == b) { return new(0, 0, 0, 0); }
-        var local = new QuadratureSettings(System.Math.Max(double.Epsilon, Settings.AbsoluteTolerance * ((b - a) / geometry.HeartlineLength) / 4),
-            Settings.RelativeTolerance / 4, Settings.MaximumDepth, Settings.MaximumEvaluations);
-        return AdaptiveGaussKronrod.Integrate(s => Speed(s, EvaluationSide.Right), a, b, local);
+        var local = Settings.WithTolerances(System.Math.Max(double.Epsilon, Settings.AbsoluteTolerance * ((b - a) / geometry.HeartlineLength) / 4),
+            Settings.RelativeTolerance / 4);
+        return AdaptiveGaussKronrod.Integrate(rightSpeed, a, b, local);
     }
 
     private double Speed(double s, EvaluationSide side)

@@ -120,8 +120,9 @@ public static class ArticulatedPathPlacement
             throw new ArgumentException("Supply valid stations, branch selection, wheelbase, tolerance, and budget.");
         }
         double previousEnd = -1;
-        foreach (TrailingAxleBranch branch in branches)
+        for (int i = 0; i < branches.Count; i++)
         {
+            TrailingAxleBranch branch = branches[i];
             if (!double.IsFinite(branch.MinimumStationMetres) || !double.IsFinite(branch.MaximumStationMetres)
                 || branch.MinimumStationMetres < 0 || branch.MinimumStationMetres <= previousEnd
                 || branch.MaximumStationMetres <= branch.MinimumStationMetres
@@ -203,7 +204,7 @@ public static class ArticulatedPathPlacement
             {
                 Charge();
                 var sample = path.At(station);
-                var jet = sample.Track.Heartline.Evaluate(sample.Parameter, sample.Side);
+                var jet = sample.Track.Heartline.EvaluateTangentJet(sample.Parameter, sample.Side);
                 Vector3d displacement = jet.Position - leading;
                 double distance = displacement.Length;
                 double slope = distance == 0 ? 0

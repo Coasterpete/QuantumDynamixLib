@@ -154,11 +154,14 @@ public sealed class ArcLengthMap
         double low = parameters[index];
         double high = parameters[index + 1];
         double parameter = initial ?? low + (high - low) * ((station - stations[index]) / (stations[index + 1] - stations[index]));
-        Inversion inversion = BracketedInversion.Solve(low, high, parameter, tolerance, maximumIterations, x =>
-        {
-            QuadratureResult partial = IntegrateSpan(parameters[index], x);
-            return (stations[index] + partial.Value - station, errors[index] + partial.EstimatedAbsoluteError);
-        }, speed);
+        Inversion inversion = BracketedInversion.Solve(low, high, parameter, tolerance, maximumIterations,
+            (Map: this, Index: index, Station: station), static (query, x) =>
+            {
+                ArcLengthMap map = query.Map;
+                int i = query.Index;
+                QuadratureResult partial = map.IntegrateSpan(map.parameters[i], x);
+                return (map.stations[i] + partial.Value - query.Station, map.errors[i] + partial.EstimatedAbsoluteError);
+            }, static (query, x) => query.Map.speed(x));
         if (inversion.Converged)
         {
             return new(inversion.Parameter, inversion.Residual, inversion.EstimatedError, inversion.Iterations);
@@ -178,8 +181,8 @@ public sealed class ArcLengthMap
     {
         if (a == b) { return new(0, 0, 0, 0); }
         double fraction = (b - a) / (Curve.Maximum - Curve.Minimum);
-        var local = new QuadratureSettings(System.Math.Max(double.Epsilon, Settings.AbsoluteTolerance * fraction / 4),
-            Settings.RelativeTolerance / 4, Settings.MaximumDepth, Settings.MaximumEvaluations);
+        var local = Settings.WithTolerances(System.Math.Max(double.Epsilon, Settings.AbsoluteTolerance * fraction / 4),
+            Settings.RelativeTolerance / 4);
         try { return AdaptiveGaussKronrod.Integrate(speed, a, b, local, adaptiveLeaves); }
         catch (NumericalConvergenceException ex)
         {

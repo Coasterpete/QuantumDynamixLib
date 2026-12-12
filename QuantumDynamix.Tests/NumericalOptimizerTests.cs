@@ -9,6 +9,28 @@ namespace QuantumDynamix.Tests;
 public sealed class NumericalOptimizerTests
 {
     [TestMethod]
+    public void RepeatedAnalyticalJacobianRejectsAnUnwrittenEntry()
+    {
+        const int residualCount = 65;
+        int jacobians = 0;
+        var problem = new NonlinearOptimizationProblem([new(1, -4, 4)], residualCount, 0, 0,
+            (variables, residuals, _, _) =>
+            {
+                residuals.Fill(variables[0] - 2);
+                return true;
+            },
+            (_, objective, _, _) =>
+            {
+                jacobians++;
+                (jacobians == 1 ? objective : objective[..^1]).Fill(1);
+                return true;
+            });
+        var result = NonlinearOptimizer.Minimize(problem, [[0]]);
+        Assert.AreEqual(2, jacobians);
+        Assert.AreEqual(NonlinearOptimizationStatus.NumericalFailure, result.Status);
+    }
+
+    [TestMethod]
     public void LevenbergMarquardtFindsAnActiveBoundAtDifferentParameterScales()
     {
         var problem = new NonlinearOptimizationProblem([new(1, -2, 2), new(0.01, 0, 10)], 2, 0, 0,

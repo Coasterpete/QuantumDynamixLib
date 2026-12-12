@@ -51,7 +51,7 @@ public sealed class KinematicWheelPath
         entryDistances = new double[count];
         visitStarts = new double[count + 1];
         railIds = new string[count];
-        var prepared = new Dictionary<(RailGeometry, string), TrackDistanceMap>();
+        var prepared = new Dictionary<(RailGeometry, string), TrackDistanceMap>(count);
         Vector3d previousExit = default;
         for (int i = 0; i < count; i++)
         {
@@ -99,7 +99,7 @@ public sealed class KinematicWheelPath
             || localTreadDirection.X != 0 || localTreadDirection == Vector3d.Zero)
         { throw new ArgumentException("Supply a finite phase, radial direction perpendicular to +X, positive radius and valid guide tolerances."); }
         GeometryRoutePosition current = Route.Locate(routeMetres);
-        GeometryRoutePosition reference = Route.Locate(referenceRouteMetres);
+        GeometryRoutePosition reference = routeMetres == referenceRouteMetres ? current : Route.Locate(referenceRouteMetres);
         if (unspunWorldMount is not { } mount) { return null; }
         mount.Validate(nameof(unspunWorldMount));
         var guide = Route.BindingAt(current.VisitIndex).SampleRail(railIds[current.VisitIndex],
@@ -124,6 +124,8 @@ public sealed class KinematicWheelPath
     private double Distance(GeometryRoutePosition position)
     {
         int i = position.VisitIndex;
+        if (position.DirectedStationMetres == 0) { return visitStarts[i]; }
+        if (position.DirectedStationMetres == Route.BindingAt(i).Edge.Occupancy.LengthMetres) { return visitStarts[i + 1]; }
         double station = maps[i].StationAtHeartlineStation(position.HeartlineStationMetres);
         return visitStarts[i] + (int)position.Traversal.Direction * (station - entryDistances[i]);
     }

@@ -114,7 +114,9 @@ public sealed partial class LongitudinalTrajectory
                     (forward.SquaredSpeedLower, forward.SquaredSpeedUpper));
             }
 
-            var (squaredSpeed, squaredSpeedError) = SquaredSpeedAt(end);
+            var query = new SquaredSpeedQuery(forward, prefix.SquaredSpeed, prefix.SquaredSpeedError,
+                squaredSpeedTolerance, errorAllowance, halfLower, zeroAcceleration, primitive);
+            var (squaredSpeed, squaredSpeedError) = SquaredSpeedAt(end, in query, work);
             double timeTolerance = Settings.ElapsedTimeAbsoluteToleranceSeconds / 4 * fraction;
             if (primitive is AffineAccelerationPrimitive timePrimitive && timePrimitive.TryElapsedTime(end,
                 prefix.SquaredSpeed.Value, squaredSpeed.Value, timeTolerance, out QuadratureResult timeChange))
@@ -122,11 +124,7 @@ public sealed partial class LongitudinalTrajectory
             else if (!zeroAcceleration || !work.TryIntegrateZeroAccelerationClock(panel, end, timeTolerance,
                 squaredSpeedTolerance, 1 / System.Math.Sqrt(squaredSpeed.Value), out timeChange))
             {
-                timeChange = work.Integrate(panel, end, timeTolerance, coordinate =>
-                {
-                    double value = coordinate == end ? squaredSpeed.Value : SquaredSpeedAt(coordinate).SquaredSpeed.Value;
-                    return 1 / System.Math.Sqrt(value);
-                });
+                timeChange = IntegrateElapsedTime(query, end, timeTolerance, squaredSpeed.Value, work);
             }
 
             Accumulated elapsedTime = prefix.ElapsedTime.Add(timeChange.Value);
@@ -150,45 +148,58 @@ public sealed partial class LongitudinalTrajectory
                     "The accumulated elapsed-time or velocity error estimate exceeds its absolute budget.", error: error);
             }
             return new(squaredSpeed, squaredSpeedError, elapsedTime, elapsedTimeError, error);
-
-            (Accumulated SquaredSpeed, double EstimatedError) SquaredSpeedAt(double coordinate)
-            {
-                Accumulated value = prefix.SquaredSpeed;
-                double estimate = prefix.SquaredSpeedError;
-                if (coordinate != panel.Start)
-                {
-                    QuadratureResult change = default;
-                    if (primitive is AffineAccelerationPrimitive speedPrimitive
-                        && speedPrimitive.TrySquaredSpeedChange(coordinate, squaredSpeedTolerance, out change))
-                    { work.Charge(panel.Start, coordinate, panel.RegionIndex); }
-                    else if (zeroAcceleration) { work.ChargeZeroIntegral(panel, coordinate, squaredSpeedTolerance); }
-                    else
-                    {
-                        change = work.Integrate(panel, coordinate, squaredSpeedTolerance, station =>
-                        {
-                            double acceleration = work.EvaluateCharged(station, in panel).Value;
-                            if (forward.ProvidedRange is AccelerationRange range)
-                            { ForwardSpeedValidation.CheckObserved(work, panel, range, station, acceleration); }
-                            return 2 * acceleration;
-                        });
-                    }
-                    value = value.Add(change.Value);
-                    estimate += change.EstimatedAbsoluteError + Roundoff(change.Value);
-                }
-                if (!double.IsFinite(value.Value) || !double.IsFinite(estimate + value.OutputRounding))
-                {
-                    throw work.Failure(TrajectoryFailureCode.NumericalRangeExceeded, panel.Start, coordinate, panel.RegionIndex,
-                        "Integrated squared speed or its error estimate exceeds finite range.");
-                }
-                if (value.Value < halfLower || estimate + value.OutputRounding > errorAllowance)
-                {
-                    throw work.Failure(TrajectoryFailureCode.NumericalBudgetExceeded, panel.Start, coordinate, panel.RegionIndex,
-                        "The numerical squared-speed value cannot support the allocated positive-speed margin or error budget.",
-                        (forward.SquaredSpeedLower, forward.SquaredSpeedUpper));
-                }
-                return (value, estimate);
-            }
         }
+
+        private static QuadratureResult IntegrateElapsedTime(SquaredSpeedQuery query, double end, double tolerance,
+            double endSquaredSpeed, TrajectoryWork work) => work.Integrate(query.Forward.Panel, end, tolerance, coordinate =>
+        {
+            double value = coordinate == end ? endSquaredSpeed : SquaredSpeedAt(coordinate, in query, work).SquaredSpeed.Value;
+            return 1 / System.Math.Sqrt(value);
+        });
+
+        private static (Accumulated SquaredSpeed, double EstimatedError) SquaredSpeedAt(double coordinate,
+            in SquaredSpeedQuery query, TrajectoryWork work)
+        {
+            TrajectoryPanel panel = query.Forward.Panel;
+            Accumulated value = query.Prefix;
+            double estimate = query.PrefixError;
+            if (coordinate != panel.Start)
+            {
+                QuadratureResult change = default;
+                if (query.Primitive is AffineAccelerationPrimitive speedPrimitive
+                    && speedPrimitive.TrySquaredSpeedChange(coordinate, query.Tolerance, out change))
+                { work.Charge(panel.Start, coordinate, panel.RegionIndex); }
+                else if (query.ZeroAcceleration) { work.ChargeZeroIntegral(panel, coordinate, query.Tolerance); }
+                else { change = IntegrateSquaredSpeed(panel, query.Forward.ProvidedRange, coordinate, query.Tolerance, work); }
+                value = value.Add(change.Value);
+                estimate += change.EstimatedAbsoluteError + Roundoff(change.Value);
+            }
+            if (!double.IsFinite(value.Value) || !double.IsFinite(estimate + value.OutputRounding))
+            {
+                throw work.Failure(TrajectoryFailureCode.NumericalRangeExceeded, panel.Start, coordinate, panel.RegionIndex,
+                    "Integrated squared speed or its error estimate exceeds finite range.");
+            }
+            if (value.Value < query.HalfLower || estimate + value.OutputRounding > query.ErrorAllowance)
+            {
+                throw work.Failure(TrajectoryFailureCode.NumericalBudgetExceeded, panel.Start, coordinate, panel.RegionIndex,
+                    "The numerical squared-speed value cannot support the allocated positive-speed margin or error budget.",
+                    (query.Forward.SquaredSpeedLower, query.Forward.SquaredSpeedUpper));
+            }
+            return (value, estimate);
+        }
+
+        private static QuadratureResult IntegrateSquaredSpeed(TrajectoryPanel panel, AccelerationRange? providedRange,
+            double end, double tolerance, TrajectoryWork work) => work.Integrate(panel, end, tolerance, station =>
+        {
+            double acceleration = work.EvaluateCharged(station, in panel).Value;
+            if (providedRange is AccelerationRange range)
+            { ForwardSpeedValidation.CheckObserved(work, panel, range, station, acceleration); }
+            return 2 * acceleration;
+        });
+
+        private readonly record struct SquaredSpeedQuery(ForwardPanel Forward, Accumulated Prefix,
+            double PrefixError, double Tolerance, double ErrorAllowance, double HalfLower, bool ZeroAcceleration,
+            AffineAccelerationPrimitive? Primitive);
     }
 
     private readonly record struct DistancePrefix(Accumulated SquaredSpeed, double SquaredSpeedError,
