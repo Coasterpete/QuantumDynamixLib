@@ -1,5 +1,7 @@
 # Beta Level C verification reference
 
+The local M4 follow-up records production comparison bounds and projection accounting against this qualification plan. [M4 implementation evidence](M4PhysicsVehicleMechanics.md)
+
 The mandatory reference uses the approved rigid two-car, 24-wheel train on two stationary rails. Dimensions, forces and loads are synthetic fixture inputs. The straight entrance of the 36 m course supports independently calculable initialization, rank and load-transfer tests before running the curved course. The curved qualification requires continuous candidate coverage and an independent solution of the same rigid contact law.
 
 **Local checkpoint status.** The regression suite verifies reduced certificates, independent reference results and the refusal to publish unresolved motion or impulse. The production entrance remains unresolved for both primary payloads, and neither full-course trace is qualified. The saved symmetric and eccentric systems retain the complete rounded production inputs for the next investigation. [Evidence locations and checksums](BetaCheckpoint.md#retained-evidence)

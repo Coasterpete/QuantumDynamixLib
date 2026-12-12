@@ -1,5 +1,7 @@
 # B2 frozen entrance contact verification
 
+The production follow-up now derives a strict comparison and sign-compatible basis bounds from the supplied equations. [M4 certificate implementation and outcomes](M4PhysicsVehicleMechanics.md#frozen-contact-verification)
+
 B2 covers the two saved 1 ms, 24-wheel production entrance problems. It independently verifies that every admissible frozen velocity lies within the existing linear and angular velocity limits after binary64 rounding. B2.1 closes the independent whole-train linear impulse gate for both inputs with a twice-rounded radius below `1.852e-12 N·s` against the frozen `1e-10 N·s` tolerance. The SDK replay still returns `UnresolvedMotion` and publishes neither state nor impulse. [Archived inputs and hashes](BetaCheckpoint.md#retained-evidence) · [Existing publication path](../QuantumDynamix.Physics/ExactCoulombCertificate.cs)
 
 ## B2.1 linear impulse bounds
