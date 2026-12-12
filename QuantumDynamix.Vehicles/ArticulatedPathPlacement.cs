@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Threading;
 using QuantumDynamix.Geometry;
 using QuantumDynamix.Math;
+using QuantumDynamix.Math.Functions;
 using QuantumDynamix.Mathematics;
+using QuantumDynamix.Operations;
 using QuantumDynamix.Track;
 
 namespace QuantumDynamix.Vehicles;
@@ -76,9 +78,42 @@ public static class ArticulatedPathPlacement
         int maximumEvaluations = 128, int? preferredBranch = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(track);
+        return Place(new PlacementPath(track, null), leadingStationMetres, wheelbaseMetres, branches,
+            distanceToleranceMetres, maximumEvaluations, preferredBranch, cancellationToken);
+    }
+
+    /// <summary>Places a rigid axle pair on the prepared heartlines of a fixed directed route.</summary>
+    /// <remarks>Supply every eligible ordered single-crossing bracket in route metres. Reuse the prepared route and
+    /// bracket ordering while moving the higher-station axle in either direction. Use the returned route stations
+    /// with <see cref="GeometryBackedRoute.Locate"/> to recover the visits, including repeated visits to one edge.
+    /// Body forward points toward increasing route station. At an interior seam the returned pose uses the next
+    /// visit by default. Admit rail seams, fixed world geometry and the branch's continuity before calling this
+    /// method. The method checks sided heartline positions, and charges both seam samples against the budget.</remarks>
+    /// <param name="route">Fixed world-space bindings in directed visit order.</param>
+    /// <param name="leadingRouteMetres">Higher axle station on the finite route, in metres.</param>
+    /// <param name="wheelbaseMetres">Rigid axle-spacing length, in metres.</param>
+    /// <param name="branches">Disjoint candidate brackets on the route distance axis.</param>
+    /// <param name="distanceToleranceMetres">Positive absolute spacing and seam position tolerance, in metres.</param>
+    /// <param name="maximumEvaluations">Shared budget for path and seam position samples.</param>
+    /// <param name="preferredBranch">Optional previously accepted branch with stable bracket ordering.</param>
+    /// <param name="cancellationToken">Cancellation observed between samples.</param>
+    /// <returns>A pose in route stations or an explicit branch, numerical, or coverage outcome.</returns>
+    public static ArticulatedPlacementResult PlaceOnRoute(GeometryBackedRoute route, double leadingRouteMetres,
+        double wheelbaseMetres, IReadOnlyList<TrailingAxleBranch> branches, double distanceToleranceMetres,
+        int maximumEvaluations = 128, int? preferredBranch = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        return Place(new PlacementPath(null, route), leadingRouteMetres, wheelbaseMetres, branches,
+            distanceToleranceMetres, maximumEvaluations, preferredBranch, cancellationToken);
+    }
+
+    private static ArticulatedPlacementResult Place(PlacementPath path, double leadingStationMetres,
+        double wheelbaseMetres, IReadOnlyList<TrailingAxleBranch> branches, double distanceToleranceMetres,
+        int maximumEvaluations, int? preferredBranch, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(branches);
         if (!double.IsFinite(leadingStationMetres) || leadingStationMetres < 0
-            || leadingStationMetres > track.HeartlineStations.Length || !(wheelbaseMetres > 0)
+            || leadingStationMetres > path.Length || !(wheelbaseMetres > 0)
             || !double.IsFinite(wheelbaseMetres) || !(distanceToleranceMetres > 0) || !double.IsFinite(distanceToleranceMetres)
             || maximumEvaluations < 1 || branches.Count == 0 || preferredBranch is < 0 || preferredBranch >= branches.Count)
         {
@@ -101,9 +136,20 @@ public static class ArticulatedPathPlacement
         ArticulatedAxlePose? solution = null;
         try
         {
-            Vector3d leading = Position(leadingStationMetres);
             int first = preferredBranch ?? 0;
             int last = preferredBranch ?? branches.Count - 1;
+            if (path.Route is { } route)
+            {
+                int firstVisit = route.Locate(branches[first].MinimumStationMetres).VisitIndex;
+                int lastVisit = route.Locate(leadingStationMetres).VisitIndex;
+                for (int visit = firstVisit + 1; visit <= lastVisit; visit++)
+                {
+                    double seam = route.VisitStart(visit);
+                    if ((Position(seam, EvaluationSide.Left) - Position(seam)).Length > distanceToleranceMetres)
+                    { return Result(ArticulatedPlacementStatus.Unresolved); }
+                }
+            }
+            Vector3d leading = Position(leadingStationMetres);
             for (int i = first; i <= last; i++)
             {
                 double start = branches[i].MinimumStationMetres;
@@ -141,8 +187,9 @@ public static class ArticulatedPathPlacement
                 Vector3d forward = chord.Normalized();
                 double middleStation = 0.5 * station + 0.5 * leadingStationMetres;
                 Charge();
-                double parameter = track.HeartlineStations.Invert(middleStation).Parameter;
-                Vector3d referenceUp = track.Frames.Evaluate(parameter).Banked(track.Banking.Evaluate(middleStation).Value).Up;
+                var middle = path.At(middleStation);
+                Vector3d referenceUp = middle.Track.Frames.Evaluate(middle.Parameter)
+                    .Banked(middle.Track.Banking.Evaluate(middle.Heartline, middle.Side).Value).Up;
                 Vector3d left = Vector3d.Cross(referenceUp, forward);
                 if (left.Length <= 1e-12) { return Result(ArticulatedPlacementStatus.Unresolved); }
                 left = left.Normalized();
@@ -155,20 +202,20 @@ public static class ArticulatedPathPlacement
             (double, Vector3d, double) Residual(double station)
             {
                 Charge();
-                double parameter = track.HeartlineStations.Invert(station).Parameter;
-                var jet = track.Heartline.Evaluate(parameter);
+                var sample = path.At(station);
+                var jet = sample.Track.Heartline.Evaluate(sample.Parameter, sample.Side);
                 Vector3d displacement = jet.Position - leading;
                 double distance = displacement.Length;
                 double slope = distance == 0 ? 0
-                    : Vector3d.Dot(displacement / distance, jet.FirstDerivative.Normalized());
+                    : sample.Sign * Vector3d.Dot(displacement / distance, jet.FirstDerivative.Normalized());
                 return (distance - wheelbaseMetres, jet.Position, slope);
             }
 
-            Vector3d Position(double station)
+            Vector3d Position(double station, EvaluationSide side = EvaluationSide.Automatic)
             {
                 Charge();
-                double parameter = track.HeartlineStations.Invert(station).Parameter;
-                return track.Heartline.Evaluate(parameter).Position;
+                var sample = path.At(station, side);
+                return sample.Track.Heartline.Evaluate(sample.Parameter, sample.Side).Position;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -188,5 +235,28 @@ public static class ArticulatedPathPlacement
         }
 
         ArticulatedPlacementResult Result(ArticulatedPlacementStatus status) => new(status, null, evaluations);
+    }
+
+    private readonly record struct PlacementPath(HeartlineTrack? SingleTrack, GeometryBackedRoute? Route)
+    {
+        internal double Length => SingleTrack?.HeartlineStations.Length ?? Route!.LengthMetres;
+
+        internal (HeartlineTrack Track, double Parameter, double Heartline, EvaluationSide Side, int Sign)
+            At(double station, EvaluationSide side = EvaluationSide.Automatic)
+        {
+            if (SingleTrack is { } track)
+            { return (track, track.HeartlineStations.Invert(station).Parameter, station, side, 1); }
+
+            var position = Route!.Locate(station, side);
+            var binding = Route.BindingAt(position.VisitIndex);
+            var visitSide = position.DirectedStationMetres == 0 ? EvaluationSide.Right
+                : position.DirectedStationMetres == binding.Edge.Occupancy.LengthMetres ? EvaluationSide.Left : side;
+            int sign = (int)position.Traversal.Direction;
+            var authoredSide = sign > 0 ? visitSide
+                : visitSide == EvaluationSide.Left ? EvaluationSide.Right : EvaluationSide.Left;
+            track = binding.Rails.Track;
+            return (track, track.HeartlineStations.Invert(position.HeartlineStationMetres).Parameter,
+                position.HeartlineStationMetres, authoredSide, sign);
+        }
     }
 }

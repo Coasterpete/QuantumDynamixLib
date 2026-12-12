@@ -57,6 +57,10 @@ public sealed class GeometryBackedRoute
         return new(index, traversal, binding.Revision, local, binding.HeartlineStation(local, traversal.Direction));
     }
 
+    internal DirectedTrackGeometry BindingAt(int visitIndex) => bindings[visitIndex];
+
+    internal double VisitStart(int visitIndex) => starts[visitIndex];
+
     /// <summary>Maps a train footprint to physical-edge stations and preserves its rear-to-front traversal order.</summary>
     /// <remarks>Wrap a periodic route into separately timed visits. Bounds here refer to the declared finite route.</remarks>
     public RideTrainLocation Footprint(double rearRouteMetres, double frontRouteMetres, int pass = 0)

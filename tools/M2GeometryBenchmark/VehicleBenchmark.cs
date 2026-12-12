@@ -8,6 +8,9 @@ using QuantumDynamix.Physics;
 using QuantumDynamix.Splines.Curves;
 using QuantumDynamix.Track;
 using QuantumDynamix.Vehicles;
+#if M4_API
+using QuantumDynamix.Operations;
+#endif
 
 internal static class VehicleBenchmark
 {
@@ -25,7 +28,25 @@ internal static class VehicleBenchmark
         var simulator = new PrescribedPathSimulation(track,
             Enumerable.Range(0, 24).Select(i => new PrescribedPathCar(-3.5 * i, 200 + 5 * i)), new(0, 0, -9.81));
         Measure("level-a-varied-24-cars", 24, Prescribed);
-        Measure("level-b-varied-32x12", 384, Articulated);
+        Measure("level-b-varied-32x12", 384, () => Articulated());
+#if M4_API
+        var guide = new RailDefinition("guide", TrackOffsetProfile.Constant(default, 400),
+            new([SplineCurve3d.Clamped([new(0, -0.1, 0), new(0, 0.1, 0)], 1)]), new CustomFunction(0, 400, (_, _) => new(0)));
+        var geometry = new RailGeometry(track, new([guide]), new(1e-8, 1e-7, 1e-7, 1e-7, 1e-10, 1e-8));
+        var entry = Bind("entry", "start", "seam", 0, 120);
+        var exit = Bind("exit", "seam", "finish", 120, geometry.HeartlineLength);
+        var rideRoute = new RideRoute("benchmark", [new("entry"), new("exit")]);
+        var prepared = new GeometryBackedRoute(rideRoute, [entry, exit]);
+        Measure("level-b-route-preparation", 2, () =>
+        {
+            var fresh = new GeometryBackedRoute(rideRoute, [entry, exit]);
+            return (2, System.Math.Abs(fresh.LengthMetres - geometry.HeartlineLength), 0);
+        });
+        Measure("level-b-directed-32x12", 384, () => Articulated(prepared));
+
+        DirectedTrackGeometry Bind(string id, string from, string to, double a, double b) =>
+            new(new(id, from, to, b - a, [new(id, 0, b - a)], true), geometry, 0, a, b);
+#endif
         var contactOne = PrepareContact(1);
         Measure("level-c-flat-rigid-1-ms", 1, contactOne);
         foreach (int wheels in new[] { 4, 12 })
@@ -57,7 +78,11 @@ internal static class VehicleBenchmark
             return (steps * 24, maxError, state.TimeSeconds);
         }
 
-        (long, double, double) Articulated()
+        (long, double, double) Articulated(
+#if M4_API
+            GeometryBackedRoute? route = null
+#endif
+        )
         {
             long work = 0;
             double largest = 0;
@@ -66,7 +91,12 @@ internal static class VehicleBenchmark
                 double station = 105 + pose;
                 for (int car = 0; car < 12; car++)
                 {
-                    ArticulatedPlacementResult result = ArticulatedPathPlacement.Place(track, station, 3,
+                    ArticulatedPlacementResult result =
+#if M4_API
+                        route is not null ? ArticulatedPathPlacement.PlaceOnRoute(route, station, 3,
+                            [new(station - 4, station - 2)], 1e-8) :
+#endif
+                        ArticulatedPathPlacement.Place(track, station, 3,
                         [new(station - 4, station - 2)], 1e-8);
                     if (result.Pose is not ArticulatedAxlePose accepted)
                     { throw new InvalidOperationException($"Unexpected Level B status {result.Status}."); }
