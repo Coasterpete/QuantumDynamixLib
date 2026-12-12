@@ -93,6 +93,14 @@ Get explicit, task-specific authorization before changing files, generating prod
 
 For authorized SDK work, prioritize numerical correctness, consistent public APIs, XML documentation, independent regression testing, and backward compatibility. Document units, coordinate frames, valid input ranges, failure behavior, and numerical limits. Preserve source and binary compatibility and documented numerical behavior across compatible releases. Identify proposed breaking changes and their effects on existing consumers before implementing them.
 
+### Managed C# and performance standards for M4–M8 and later
+
+- Write production SDK code in idiomatic, strongly typed, high-level C# on managed .NET. Keep numerical complexity inside focused computational kernels behind APIs that express units, coordinate frames, ownership and failure semantics. CPU binary64 remains authoritative for the qualified engineering calculations. Retain exact or outward interval arithmetic wherever the certificate requires it.
+- Profile representative Release workloads before optimizing. Use identical inputs, accepted output coverage, runtime and CPU configuration for comparisons. Record latency distributions, allocations, GC, memory, numerical error, and work or failure outcomes where applicable. Preserve deterministic evaluation, cancellation and failure atomicity.
+- Prefer clear, allocation-conscious numerical code. Use spans and caller-provided destinations for measured buffer traffic. Reuse bounded local or caller-owned computational workspaces with explicit lifetime and concurrency rules. Use small bounded `stackalloc` and return rented arrays on all paths. Immutable results must own their storage. Keep high-level convenience APIs alongside optional advanced APIs.
+- Use native interop, unsafe code, or another production language only when a measured need justifies the engineering, deployment and maintenance costs and the owner approves the change. Document the role, license, version, support and reproducibility of any additional language, toolchain or dependency. Keep application and GPU dependencies outside the computational SDK assemblies.
+- Retain independent Python verification when its separate arithmetic or assembly provides engineering evidence. Prefer managed C# for substantial reusable development tools when independence or a platform toolchain does not require another language. Use Slang for future GPU workloads where Zenith.NET, end-to-end measurements, and independent correctness evidence justify the work.
+
 Keep SDK regressions independent of the application. Use analytically known results, invariants, or independently calculated references where practical. Cover edge cases and failures, and explain the numerical basis for any authorized tolerance or benchmark change. Report tests actually run and label unverified behavior.
 
 ## 5. Repository and architectural boundaries

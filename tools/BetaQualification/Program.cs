@@ -58,11 +58,14 @@ internal static class PreviewBenchmark
         foreach (ProfileDomain domain in new[] { ProfileDomain.Distance, ProfileDomain.Time })
         {
             if (onlyDomain is ProfileDomain selected && selected != domain) { continue; }
+            int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
+            TimeSpan pauses = GC.GetTotalPauseDuration();
             var fixture = new Fixture(domain);
             if (fitOnly)
             {
                 MeasureFit(domain, fixture, process, 0, "verified-fit-cold");
                 for (int i = 1; i <= count; i++) { MeasureFit(domain, fixture, process, i, "verified-fit-warm"); }
+                ReportGc(domain, gen0, gen1, gen2, pauses);
                 continue;
             }
             foreach (int region in new[] { 0, 3, 5 })
@@ -89,8 +92,13 @@ internal static class PreviewBenchmark
                 CheckFresh(session.Current, fixture.Edit(region, count % 2 == 1 ? 0.005 : 0.01), window);
             }
             MeasureFit(domain, fixture, process, 0, "verified-fit");
+            ReportGc(domain, gen0, gen1, gen2, pauses);
         }
     }
+
+    private static void ReportGc(ProfileDomain domain, int gen0, int gen1, int gen2, TimeSpan pauses) =>
+        Console.Error.WriteLine($"{domain} GC {GC.CollectionCount(0) - gen0}/{GC.CollectionCount(1) - gen1}/{GC.CollectionCount(2) - gen2}, " +
+            $"pauses {(GC.GetTotalPauseDuration() - pauses).TotalMilliseconds:F3} ms including cold and verified fit");
 
     private static (bool Complete, double Elapsed) Measure(FvdPreviewSession session, ProfileDomain domain,
         FvdPreviewWindow window, string mode, int run, Fixture fixture, int region, Process process)

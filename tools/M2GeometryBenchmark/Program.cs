@@ -14,6 +14,13 @@ int runs = args.Length >= 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) :
 bool legacy = args.Length >= 1 && args[0] == "legacy";
 if (runs < 1) { throw new ArgumentOutOfRangeException(nameof(runs)); }
 #if ALPHA3_API
+#if M4_API
+if (args.Length > 0 && args[0] == "kinematics")
+{
+    VehicleBenchmark.Run(runs, kinematicsOnly: true);
+    return;
+}
+#endif
 if (args.Length > 0 && args[0] == "vehicle")
 {
     VehicleBenchmark.Run(runs);

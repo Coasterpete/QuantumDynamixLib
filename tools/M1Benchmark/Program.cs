@@ -7,6 +7,7 @@ using QuantumDynamix.Math;
 using QuantumDynamix.Math.Functions;
 using QuantumDynamix.Math.Numerics;
 using QuantumDynamix.Math.Timelines;
+using QuantumDynamix.Mathematics;
 using QuantumDynamix.Splines.Curves;
 using QuantumDynamix.Track;
 
@@ -44,6 +45,11 @@ Console.WriteLine("fixture,run,operation,ms,bytes,gen0,gen1,gen2,quadrature,basi
 if (args[0] == "batch")
 {
     RunBatch();
+    return;
+}
+if (args[0] == "managed-solvers")
+{
+    RunManagedSolvers();
     return;
 }
 for (int run = 0; run <= runs; run++)
@@ -213,6 +219,47 @@ T Measure<T>(string label, Func<T> action, int run)
 static ScalarTimeline Timeline(ProfileDomain domain, double start, double end, Func<double, double> value, double[]? boundaries = null) =>
     new(domain, [new CustomFunction(start, end, (x, _) => new(value(x), derivativeOrder: 0), boundaries)]);
 
+void RunManagedSolvers()
+{
+    const int size = 48, systems = 128;
+    var matrix = new double[size, size];
+    var targets = new double[systems][];
+    for (int row = 0; row < size; row++)
+    {
+        matrix[row, row] = 4;
+        if (row > 0) { matrix[row, row - 1] = matrix[row - 1, row] = -1; }
+    }
+    for (int i = 0; i < systems; i++)
+    {
+        var rhs = new double[size];
+        for (int row = 0; row < size; row++)
+        {
+            rhs[row] = 4 * Expected(i, row) - (row > 0 ? Expected(i, row - 1) : 0)
+                - (row + 1 < size ? Expected(i, row + 1) : 0);
+        }
+        targets[i] = rhs;
+    }
+    var options = new LinearSolveOptions();
+    double maximumError = 0;
+    for (int run = 0; run <= runs; run++)
+    {
+        Measure("linear-spd-128x48", () =>
+        {
+            for (int i = 0; i < systems; i++)
+            {
+                var result = LinearSolvers.SolvePositiveDefinite(matrix, targets[i], options);
+                if (result.Solution is not { } solution) { throw new InvalidOperationException($"Linear solve {i} failed: {result.Status}."); }
+                for (int row = 0; row < size; row++)
+                { maximumError = System.Math.Max(maximumError, System.Math.Abs(solution[row] - Expected(i, row))); }
+            }
+            return maximumError;
+        }, run);
+    }
+    if (maximumError > 1e-11) { throw new InvalidOperationException("Linear solve exceeded its analytic reference tolerance."); }
+    Console.WriteLine($"# maximum_error={maximumError:R}");
+    static double Expected(int system, int row) => (row - system) / 16.0;
+}
+
 void RunBatch()
 {
     const int count = 4096;
@@ -222,7 +269,7 @@ void RunBatch()
     var map = new ArcLengthMap(curve, new QuadratureSettings(2e-9, 0));
     const BindingFlags nonPublic = BindingFlags.Instance | BindingFlags.NonPublic;
     Type curveType = typeof(SplineCurve3d);
-    var batch = curveType.GetMethod("EvaluateBatch", nonPublic)!.CreateDelegate<CurveBatch>(curve);
+    var batch = curveType.GetMethod("EvaluateBatch", BindingFlags.Public | nonPublic)!.CreateDelegate<CurveBatch>(curve);
     var scalar = curveType.GetMethod("Evaluate", nonPublic, [typeof(double), typeof(EvaluationSide), typeof(int)])!
         .CreateDelegate<CurveScalar>(curve);
     var invert = typeof(ArcLengthMap).GetMethod("InvertBatch", nonPublic)!.CreateDelegate<StationBatch>(map);
