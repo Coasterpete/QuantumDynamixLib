@@ -114,8 +114,15 @@ public sealed class BetaContactEntranceTests
         var (system, state) = Entrance(eccentric);
         var settings = new ContactSolverSettings(0.02, 0.1, 1e-5, 1e-5, geometry: new(positionTolerance: 1e-10));
         RigidBodyLoads[] gravity = system.Dynamics.Bodies.Select(body => new RigidBodyLoads(new(0, 0, -9.81 * body.Mass), default)).ToArray();
-        var result = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, state, 0, 0.001,
-            (_, _) => gravity, settings, new(0.20), 5_000_000);
+        Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> loads = (_, _) => gravity;
+        var friction = new CoulombFrictionSettings(0.20);
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var result = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, state, 0, 0.001, loads, settings, friction, 5_000_000);
+        double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        TestContext.WriteLine(FormattableString.Invariant($"Certificate ms={elapsed:F3}, bytes={allocated}, GC={GC.CollectionCount(0) - gen0}/{GC.CollectionCount(1) - gen1}/{GC.CollectionCount(2) - gen2}"));
         TestContext.WriteLine($"Entrance eccentric={eccentric}: {result.Status}, work {result.VerificationWorkUsed}, {result.Diagnostic}");
         if (result.Status is CoulombImpulseStatus.ProvenUniqueMotion or CoulombImpulseStatus.BoundedMotion)
         {

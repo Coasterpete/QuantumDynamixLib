@@ -8,6 +8,10 @@ namespace QuantumDynamix.Physics;
 public static class RigidBodyIntegrator
 {
     /// <summary>Advances one positive timestep in seconds using four load evaluations.</summary>
+    /// <param name="properties">Mass and body-frame inertia about the centre of mass.</param>
+    /// <param name="state">Initial rigid-body pose and velocities at <paramref name="time"/>.</param>
+    /// <param name="time">Finite start time in seconds.</param>
+    /// <param name="step">Positive time increment in seconds with representable stage times.</param>
     /// <param name="evaluateLoads">Receives each stage's time and physical state, including a normalized orientation.
     /// The function should be deterministic and have no side effects; midpoint times occur twice with different states.</param>
     /// <remarks>Raw quaternion stage sums are retained for RK4 arithmetic; normalized stage views are used by

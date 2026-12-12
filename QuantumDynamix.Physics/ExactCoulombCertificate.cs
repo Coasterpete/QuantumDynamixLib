@@ -781,17 +781,21 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
         private readonly BigInteger denominator;
         internal bool IsZero => numerator.IsZero;
         internal int Sign => numerator.Sign;
-        internal static Rational One => new(BigInteger.One, BigInteger.One);
+        internal static Rational One { get; } = Reduced(BigInteger.One, BigInteger.One);
 
-        private Rational(BigInteger n, BigInteger d)
+        private Rational(BigInteger numerator, BigInteger denominator)
         {
-            if (d.IsZero) { throw new ArithmeticException("A contact certificate pivot is zero."); }
-            if (n.IsZero) { numerator = BigInteger.Zero; denominator = BigInteger.One; return; }
-            BigInteger divisor = BigInteger.GreatestCommonDivisor(n, d);
-            numerator = d.Sign < 0 ? -n / divisor : n / divisor;
-            denominator = BigInteger.Abs(d) / divisor;
+            this.numerator = numerator;
+            this.denominator = denominator;
+        }
+
+        // Callers provide coprime terms and a positive denominator. Apply the
+        // same precision limit to the reduced result of every operation.
+        private static Rational Reduced(BigInteger numerator, BigInteger denominator)
+        {
             if (numerator.GetBitLength() > 8192 || denominator.GetBitLength() > 8192)
             { throw new CertificateWorkException("Exact contact certificate precision limit exhausted."); }
+            return new(numerator, denominator);
         }
 
         internal static Rational FromDouble(double value)
@@ -802,9 +806,15 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
             int exponent = (int)((bits >> 52) & 0x7ff);
             long fraction = bits & 0x000f_ffff_ffff_ffffL;
             long significand = exponent == 0 ? fraction : fraction | 0x0010_0000_0000_0000L;
-            BigInteger signed = bits < 0 ? -significand : significand;
             int shift = exponent == 0 ? -1074 : exponent - 1075;
-            return shift >= 0 ? new(signed << shift, BigInteger.One) : new(signed, BigInteger.One << -shift);
+            if (shift < 0)
+            {
+                int remove = System.Math.Min(-shift, BitOperations.TrailingZeroCount((ulong)significand));
+                significand >>= remove;
+                shift += remove;
+            }
+            BigInteger signed = bits < 0 ? -significand : significand;
+            return shift >= 0 ? Reduced(signed << shift, BigInteger.One) : Reduced(signed, BigInteger.One << -shift);
         }
 
         internal double ToDouble()
@@ -844,14 +854,59 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
             throw new CertificateWorkException("An outward square-root bound could not be represented.");
         }
 
-        public static Rational operator +(Rational a, Rational b) => a.IsZero ? b : b.IsZero ? a :
-            new(a.numerator * b.denominator + b.numerator * a.denominator, a.denominator * b.denominator);
-        public static Rational operator -(Rational value) => value.IsZero ? default : new(-value.numerator, value.denominator);
+        public static Rational operator +(Rational a, Rational b)
+        {
+            if (a.IsZero) { return b; }
+            if (b.IsZero) { return a; }
+            if (a.denominator.IsOne) { return Reduced(a.numerator * b.denominator + b.numerator, b.denominator); }
+            if (b.denominator.IsOne) { return Reduced(a.numerator + b.numerator * a.denominator, a.denominator); }
+
+            // Use the least common denominator. Any factor still common to
+            // the sum and the denominator must divide the original gcd.
+            BigInteger common = BigInteger.GreatestCommonDivisor(a.denominator, b.denominator);
+            BigInteger left = a.denominator / common, right = b.denominator / common;
+            BigInteger sum = a.numerator * right + b.numerator * left;
+            if (sum.IsZero) { return default; }
+            BigInteger cancel = BigInteger.GreatestCommonDivisor(sum, common);
+            return Reduced(sum / cancel, left * (b.denominator / cancel));
+        }
+
+        public static Rational operator -(Rational value) => value.IsZero ? default : Reduced(-value.numerator, value.denominator);
         public static Rational operator -(Rational a, Rational b) => a + -b;
-        public static Rational operator *(Rational a, Rational b) => a.IsZero || b.IsZero ? default :
-            new(a.numerator * b.numerator, a.denominator * b.denominator);
-        public static Rational operator /(Rational a, Rational b) => b.IsZero ? throw new ArithmeticException("Zero contact certificate divisor.")
-            : a.IsZero ? default : new(a.numerator * b.denominator, a.denominator * b.numerator);
+
+        public static Rational operator *(Rational a, Rational b)
+        {
+            if (a.IsZero || b.IsZero) { return default; }
+            return MultiplyReduced(a.numerator, a.denominator, b.numerator, b.denominator);
+        }
+
+        public static Rational operator /(Rational a, Rational b)
+        {
+            if (b.IsZero) { throw new ArithmeticException("Zero contact certificate divisor."); }
+            if (a.IsZero) { return default; }
+            BigInteger numerator = b.Sign < 0 ? -a.numerator : a.numerator;
+            return MultiplyReduced(numerator, a.denominator, b.denominator, BigInteger.Abs(b.numerator));
+        }
+
+        private static Rational MultiplyReduced(BigInteger a, BigInteger b, BigInteger c, BigInteger d)
+        {
+            // Cross-cancel before forming the two products. Both inputs are
+            // already reduced, so the resulting fraction is also reduced.
+            Cancel(ref a, ref d);
+            Cancel(ref c, ref b);
+            return Reduced(a * c, b * d);
+        }
+
+        private static void Cancel(ref BigInteger numerator, ref BigInteger denominator)
+        {
+            if (denominator.IsOne || numerator.IsOne) { return; }
+            BigInteger common = BigInteger.GreatestCommonDivisor(numerator, denominator);
+            if (!common.IsOne)
+            {
+                numerator /= common;
+                denominator /= common;
+            }
+        }
     }
 }
 

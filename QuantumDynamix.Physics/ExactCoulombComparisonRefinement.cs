@@ -127,6 +127,15 @@ internal sealed partial class ExactCoulombCertificate
         var inverseBounds = inverse.Select(row => row.Select(x => x.Enclose()).ToArray()).ToArray();
         var rhs = new Interval[rank];
         var columns = new (int Index, Interval Value)[rank][];
+        var liftBounds = new Interval[kFree, kFree];
+        for (int j = 0, fixedIndex = 0; j < rank; j++)
+        {
+            if (freeColumns.Contains(j)) { continue; }
+            var (weight, value) = groups[mandatory[fixedIndex]];
+            z[j] = weight[j].Sign < 0 ? new(-value.High, -value.Low) : value;
+            columns[kFree + fixedIndex] = [(j, Interval.One)];
+            rhs[kFree + fixedIndex++] = z[j];
+        }
         double qRadius = 0;
         int tested = 0, independent = 0;
         do
@@ -137,24 +146,20 @@ internal sealed partial class ExactCoulombCertificate
             Rational[][] matrix = chosen.Select(i => freeColumns.Select(j => groups[i].Coefficients[j]).ToArray()).ToArray();
             if (InvertComparisonBasis(matrix) is not { } lift) { continue; }
             independent++;
-            for (int j = 0, fixedIndex = 0; j < rank; j++)
-            {
-                if (freeColumns.Contains(j)) { continue; }
-                var (weight, value) = groups[mandatory[fixedIndex]];
-                z[j] = weight[j].Sign < 0 ? new(-value.High, -value.Low) : value;
-                columns[kFree + fixedIndex] = [(j, Interval.One)];
-                rhs[kFree + fixedIndex++] = z[j];
-            }
             for (int j = 0; j < kFree; j++)
             {
                 Interval value = default;
-                for (int l = 0; l < kFree; l++) { value += lift[j][l].Enclose() * groups[chosen[l]].Values; }
+                for (int l = 0; l < kFree; l++)
+                {
+                    Interval enclosed = liftBounds[j, l] = lift[j][l].Enclose();
+                    value += enclosed * groups[chosen[l]].Values;
+                }
                 z[freeColumns[j]] = value;
             }
             for (int j = 0; j < kFree; j++)
             {
                 columns[j] = Enumerable.Range(0, kFree).Where(i => !lift[i][j].IsZero)
-                    .Select(i => (freeColumns[i], lift[i][j].Enclose())).ToArray();
+                    .Select(i => (freeColumns[i], liftBounds[i, j])).ToArray();
                 rhs[j] = groups[chosen[j]].Values;
             }
             for (int j = 0; j < rank; j++)
@@ -198,8 +203,10 @@ internal sealed partial class ExactCoulombCertificate
     {
         int n = columns.Length;
         Charge((long)3 * n * n + (long)n * columns.Sum(col => col.Length) * 2);
-        var center = new Interval[n];
-        var halfWidth = new Interval[n];
+        // RefineComparison bounds n by its 32-row admission limit.
+        Span<Interval> center = stackalloc Interval[n];
+        center.Clear();
+        Span<Interval> halfWidth = stackalloc Interval[n];
         for (int i = 0; i < n; i++)
         {
             Interval midpoint = Interval.Point(FrozenCoulombRoot.Middle(rhs[i]));
@@ -207,13 +214,14 @@ internal sealed partial class ExactCoulombCertificate
             foreach (var (index, value) in columns[i]) { center[index] += value * midpoint; }
         }
         Interval squared = default;
-        var metricCenter = new Interval[n];
+        Span<Interval> metricCenter = stackalloc Interval[n];
+        metricCenter.Clear();
         for (int i = 0; i < n; i++)
         {
             for (int j = 0; j < n; j++) { metricCenter[i] += metric[i][j] * center[j]; }
             squared += center[i] * metricCenter[i];
         }
-        var mapped = new Interval[n];
+        Span<Interval> mapped = stackalloc Interval[n];
         for (int i = 0; i < n; i++)
         {
             Interval cross = default;
@@ -243,6 +251,7 @@ internal sealed partial class ExactCoulombCertificate
     {
         int rank = basis.Length, n = rows.Length;
         Charge((long)3 * n * rank * rank + (long)rank * n * rank);
+        Rational[][] gramColumns = Enumerable.Range(0, n).Select(i => basis.Select(b => gram[b][i]).ToArray()).ToArray();
         Rational[] reducedOffset = Difference(center, problem.BilateralVelocity);
         var centerCoordinates = basis.Select(i => problem.At(rows[i], reducedOffset)).ToArray();
         Interval[] coordinates = Enumerable.Range(0, rank).Select(j => Expand(
@@ -255,7 +264,7 @@ internal sealed partial class ExactCoulombCertificate
             int row = uses[0];
             Rational[] direction = inverse[j];
             Rational[] projections = Enumerable.Range(0, n).Select(i =>
-                Dot(direction, basis.Select(b => gram[b][i]).ToArray()) - coefficients[i][j]).ToArray();
+                Dot(direction, gramColumns[i]) - coefficients[i][j]).ToArray();
             Rational error = ContactForceRadius(projections);
             singleTangents.Add((j, Expand((-problem.At(rows[row], center)).Enclose(), tails[row] * motion),
                 Expand(Dot(direction, centerCoordinates).Enclose(), error)));
@@ -292,9 +301,10 @@ internal sealed partial class ExactCoulombCertificate
                 centerMomentum += freeOffset[i] / problem.InverseMasses[i / 6];
             }
             Rational[] rawProjection = rows.Select(row => problem.At(row, translation)).ToArray();
-            Rational[] inSpan = inverse.Select(row => Dot(row, basis.Select(i => rawProjection[i]).ToArray())).ToArray();
+            Rational[] basisProjection = basis.Select(i => rawProjection[i]).ToArray();
+            Rational[] inSpan = inverse.Select(row => Dot(row, basisProjection)).ToArray();
             var remainderProjection = Enumerable.Range(0, n).Select(i =>
-                rawProjection[i] - Dot(inSpan, basis.Select(b => gram[b][i]).ToArray())).ToArray();
+                rawProjection[i] - Dot(inSpan, gramColumns[i])).ToArray();
             Interval observed = Expand((Dot(inSpan, centerCoordinates) - centerMomentum).Enclose(),
                 ContactForceRadius(remainderProjection));
             for (int j = 0; j < rank; j++) { observed += inSpan[j].Enclose() * coordinates[j]; }
