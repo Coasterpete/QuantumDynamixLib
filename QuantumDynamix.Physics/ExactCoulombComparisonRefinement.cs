@@ -15,6 +15,7 @@ internal sealed partial class ExactCoulombCertificate
     {
         const int maximumRows = 36, maximumBases = 495;
         if (contacts.Count > maximumRows / 3) { return null; }
+        stage = "comparison row reduction";
         int count = contacts.Count;
         int[] rows = contacts.Select(i => problem.Equalities + i)
             .Concat(contacts.SelectMany(i => new[] { problem.NormalCount + 2 * i, problem.NormalCount + 2 * i + 1 })).ToArray();
@@ -27,6 +28,7 @@ internal sealed partial class ExactCoulombCertificate
             for (int j = 0; j <= i; j++) { gram[j][i] = gram[i][j] = problem.At(rows[i], response[j]); }
         }
         Measure?.Invoke("Strict comparison and reduced Gram", WorkUsed);
+        stage = "comparison basis construction";
         int[] indices = ChooseComparisonBasis(gram);
         int rank = indices.Length;
         if (rank == 0 || rank == n) { return null; }
@@ -141,7 +143,11 @@ internal sealed partial class ExactCoulombCertificate
         int tested = 0, independent = 0;
         do
         {
-            if (++tested > maximumBases) { return null; }
+            if (++tested > maximumBases)
+            {
+                Diagnostic += $" Incomplete comparison enumeration after {maximumBases} bases ({count} contacts, rank {rank}, choose {kFree} of {selectable.Length}).";
+                return null;
+            }
             Charge((long)kFree * kFree * kFree + (long)rank * rank);
             int[] chosen = selection.Select(i => selectable[i]).ToArray();
             Rational[][] matrix = chosen.Select(i => freeColumns.Select(j => groups[i].Coefficients[j]).ToArray()).ToArray();
@@ -170,6 +176,7 @@ internal sealed partial class ExactCoulombCertificate
         if (independent == 0) { return null; }
 
         Measure?.Invoke("Comparison basis bounds", WorkUsed);
+        stage = "velocity enclosure";
         // x is in the mass ball about q0/4 of radius 3*||q0||/4 + defect.
         // Project its center and residual onto each published observable.
         Rational quarter = Rational.FromDouble(0.25);
@@ -187,16 +194,30 @@ internal sealed partial class ExactCoulombCertificate
                 displaced[i] += observable * zHull[j];
             }
         }
+        // Restricting to the bilateral nullspace cannot increase a dual
+        // norm. If the three projected solves per body cannot fit, bound
+        // the full angular block by its trace, retaining every component.
+        bool projectAngular = 3L * problem.InverseMasses.Length * problem.Equalities * problem.Equalities
+            <= workLimit - WorkUsed;
         Rational linear = default, angular = default, totalMass = default;
         for (int i = 0; i < problem.InverseMasses.Length; i++)
         {
             Rational inverseMass = problem.InverseMasses[i], mass = Rational.One / inverseMass;
             totalMass += mass;
             linear = Rational.Max(linear, quarter * VectorNorm(displaced.AsSpan(6 * i, 3)) + ball * inverseMass.SqrtUpper());
+            Rational angularNorm;
+            if (projectAngular) { angularNorm = problem.AngularDualNorm(i); }
+            else
+            {
+                Charge(3);
+                var block = problem.InverseInertias[i];
+                angularNorm = (block[0] + block[3] + block[5]).SqrtUpper();
+            }
             angular = Rational.Max(angular,
-                quarter * VectorNorm(displaced.AsSpan(6 * i + 3, 3)) + ball * problem.AngularDualNorm(i));
+                quarter * VectorNorm(displaced.AsSpan(6 * i + 3, 3)) + ball * angularNorm);
         }
         Measure?.Invoke("Velocity bounds", WorkUsed);
+        stage = "impulse contraction";
         Rational impulse = RefineComparisonImpulse(problem, center, rows, count, indices, gram, coefficients, tails,
             inverse, inverseBounds, zHull, quarter, ball, Minimum(preliminaryRadius, Rational.FromDouble(qRadius) + defect), cap, mu);
         Measure?.Invoke("Impulse contraction", WorkUsed);

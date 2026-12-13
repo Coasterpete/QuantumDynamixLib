@@ -24,8 +24,14 @@ public sealed class ProductionEntranceDiagnosisTests
         var (system, state) = BetaContactEntranceTests.Entrance(eccentric);
         var settings = new ContactSolverSettings(0.02, 0.1, 1e-5, 1e-5, geometry: new(positionTolerance: 1e-10));
         RigidBodyLoads[] gravity = system.Dynamics.Bodies.Select(body => new RigidBodyLoads(new(0, 0, -9.81 * body.Mass), default)).ToArray();
+        long timer = System.Diagnostics.Stopwatch.GetTimestamp(), memory = GC.GetAllocatedBytesForCurrentThread();
+        _ = WheelRailContactGeometry.Query(system, state, settings.Geometry);
+        TestContext.WriteLine($"Geometry {System.Diagnostics.Stopwatch.GetElapsedTime(timer).TotalMilliseconds:F3} ms {GC.GetAllocatedBytesForCurrentThread()-memory} bytes");
+        timer = System.Diagnostics.Stopwatch.GetTimestamp();
+        memory = GC.GetAllocatedBytesForCurrentThread();
         var frozen = ContactMultibodyIntegrator.AssembleFrozenImpulse(system, state, 0, step, (_, _) => gravity, settings);
 
+        TestContext.WriteLine($"Assembly including geometry and normal solve {System.Diagnostics.Stopwatch.GetElapsedTime(timer).TotalMilliseconds:F3} ms {GC.GetAllocatedBytesForCurrentThread()-memory} bytes");
         if (Environment.GetEnvironmentVariable("QD_B2_ARCHIVE") is { } archive)
         { ReplayArchive(archive, eccentric, system.Dynamics, settings); }
 

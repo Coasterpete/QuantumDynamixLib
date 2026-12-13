@@ -13,6 +13,8 @@ namespace QuantumDynamix.Physics;
 internal sealed partial class ExactCoulombCertificate(int workLimit)
 {
     private int used;
+    private string? comparisonReason;
+    private string stage = "bilateral elimination";
     internal Action<string, int>? Measure { get; init; }
 
     internal int WorkUsed => used;
@@ -41,6 +43,21 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
     {
         var problem = new FrozenRows(this, system, free, normals, tangents, equalities, lower);
         Measure?.Invoke("Bilateral elimination", used);
+        // A full sliding hull needs a reduced solve for every contact row.
+        // Comparison also needs three bilateral solves per angular block.
+        // If the combined solve charges cannot fit, try exclusion first.
+        long allRows = 3L * (problem.NormalCount - equalities);
+        bool comparisonFirst = approximateVelocity is not null &&
+            (allRows + free.Length / 2) * equalities * equalities > workLimit - used;
+        if (comparisonFirst)
+        {
+            stage = "strict comparison";
+            var bounded = VerifyComparison(problem, system, approximateVelocity!, approximateImpulses, coefficient, settings);
+            if (bounded.HasValue) { return bounded; }
+            comparisonReason = $"Initial comparison through {stage} used {used} units. {Diagnostic}";
+            inspectRegime?.Invoke(comparisonReason ?? "Initial comparison inconclusive.");
+        }
+        stage = "working sets";
         int[] seed = PositiveNormals(approximateImpulses, equalities);
         // These are candidate regimes only. Exact admission still checks every original row.
         // A failed or exhausted search supplies no infeasibility or nonuniqueness proof.
@@ -80,9 +97,16 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
                 if (RecoveredNormalSeed is { } proposed) { sliding.Add((trial.Active, proposed)); }
             }
         }
+        stage = "sliding recovery";
         var slidingProof = RecoverSliding(problem, sliding, coefficient, settings);
         if (slidingProof.HasValue || FoundDistinctMotion || approximateVelocity is null) { return slidingProof; }
+        if (comparisonFirst)
+        {
+            Diagnostic = comparisonReason ?? Diagnostic;
+            return null;
+        }
         Measure?.Invoke("Working sets and sliding", used);
+        stage = "strict comparison";
         return VerifyComparison(problem, system, approximateVelocity, approximateImpulses, coefficient, settings);
     }
 
@@ -482,6 +506,7 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
     private sealed class FrozenRows
     {
         private readonly ExactCoulombCertificate proof;
+        private readonly int[] eliminationOrder;
         private readonly Rational[][] bilateralResponse;
         private readonly Rational[][] bilateralFactor;
         private readonly int[][] rowIndices;
@@ -501,16 +526,20 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
             Free = free.Select(Rational.FromDouble).ToArray();
             InverseInertias = system.Bodies.Select(InverseInertia).ToArray();
             InverseMasses = system.Bodies.Select(body => Rational.One / Rational.FromDouble(body.Mass)).ToArray();
-            bilateralResponse = Rows.Take(Equalities).Select(row => proof.ApplyInverse(row, InverseInertias, InverseMasses)).ToArray();
+            // Work from the last attached bodies toward the root. In a train
+            // assembled parent-first this avoids propagating coupler fill into
+            // every bearing. Only the exact elimination is permuted.
+            eliminationOrder = Enumerable.Range(0, Equalities).Reverse().ToArray();
+            bilateralResponse = eliminationOrder.Select(i => proof.ApplyInverse(Rows[i], InverseInertias, InverseMasses)).ToArray();
             bilateralFactor = new Rational[Equalities][];
             for (int i = 0; i < Equalities; i++)
             {
                 bilateralFactor[i] = new Rational[Equalities];
                 for (int j = 0; j <= i; j++)
-                { bilateralFactor[i][j] = bilateralFactor[j][i] = At(i, bilateralResponse[j]); }
+                { bilateralFactor[i][j] = bilateralFactor[j][i] = At(eliminationOrder[i], bilateralResponse[j]); }
             }
             if (!proof.Factor(bilateralFactor)) { throw new CertificateWorkException("The exact frozen bilateral rows could not be eliminated."); }
-            Rational[] impulse = proof.Solve(bilateralFactor, Enumerable.Range(0, Equalities)
+            Rational[] impulse = proof.Solve(bilateralFactor, eliminationOrder
                 .Select(i => Target[i] - At(i, Free)).ToArray());
             BilateralVelocity = (Rational[])Free.Clone();
             for (int i = 0; i < Equalities; i++) { proof.Add(BilateralVelocity, bilateralResponse[i], impulse[i]); }
@@ -573,7 +602,7 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
         {
             proof.Charge(seed.Length);
             Rational[] velocity = seed.Select(Rational.FromDouble).ToArray();
-            Rational[] correction = proof.Solve(bilateralFactor, Enumerable.Range(0, Equalities)
+            Rational[] correction = proof.Solve(bilateralFactor, eliminationOrder
                 .Select(i => Target[i] - At(i, velocity)).ToArray());
             for (int i = 0; i < correction.Length; i++) { proof.Add(velocity, bilateralResponse[i], correction[i]); }
             return velocity;
@@ -768,7 +797,7 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
 
     private void Charge(long count)
     {
-        if (count > workLimit - used) { throw new CertificateWorkException("Exact contact certificate work limit exhausted."); }
+        if (count > workLimit - used) { throw new CertificateWorkException($"Exact contact certificate work limit exhausted during {stage} ({count} requested, {workLimit - used} remaining). {comparisonReason}".TrimEnd()); }
         used += (int)count;
     }
 
