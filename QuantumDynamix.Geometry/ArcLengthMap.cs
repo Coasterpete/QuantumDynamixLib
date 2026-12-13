@@ -8,7 +8,15 @@ using QuantumDynamix.Splines.Curves;
 
 namespace QuantumDynamix.Geometry;
 
+/// <summary>Cached parameter and cumulative length.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="Station">Cumulative distance from the origin in the path length units.</param>
 public readonly record struct ArcLengthNode(double Parameter, double Station);
+/// <summary>Parameter recovered from distance, with numerical residual and iteration count.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="StationResidual">Station inversion discrepancy in path length units.</param>
+/// <param name="EstimatedLengthError">Estimated integration error in path length units.</param>
+/// <param name="Iterations">Number of iterations performed.</param>
 public readonly record struct ArcLengthInversion(double Parameter, double StationResidual, double EstimatedLengthError, int Iterations);
 
 /// <summary>Immutable cumulative arc-length map. Zero-length spans and possible value jumps are rejected.
@@ -23,12 +31,18 @@ public sealed class ArcLengthMap
     private readonly double[] errors;
     private readonly Func<double, double> speed;
     private readonly SeedPanel?[]? seeds;
+    /// <summary>Spline associated with this result.</summary>
     public SplineCurve3d Curve { get; }
+    /// <summary>Numerical settings used for the calculation.</summary>
     public QuadratureSettings Settings { get; }
+    /// <summary>Total integrated length in curve coordinate units.</summary>
     public double Length => stations[^1];
+    /// <summary>Quadrature evidence accumulated during map construction.</summary>
     public QuadratureResult Integration { get; }
+    /// <summary>Cached samples in increasing coordinate order.</summary>
     public IReadOnlyList<ArcLengthNode> Nodes { get; }
 
+    /// <summary>Integrates the source curve and rejects unresolved or zero-length spans.</summary>
     public ArcLengthMap(SplineCurve3d curve, QuadratureSettings? settings = null) : this(curve, settings, false) { }
 
     internal ArcLengthMap(SplineCurve3d curve, QuadratureSettings? settings, bool prepareSeeds)
@@ -71,6 +85,7 @@ public sealed class ArcLengthMap
         Nodes = Array.AsReadOnly(parameters.Select((p, i) => new ArcLengthNode(p, stations[i])).ToArray());
     }
 
+    /// <summary>Evaluates cumulative length at the supplied curve parameter.</summary>
     public double StationAt(double parameter) => StationAndErrorAt(parameter).Station;
 
     internal (double Station, double EstimatedError) StationAndErrorAt(double parameter)
@@ -83,6 +98,7 @@ public sealed class ArcLengthMap
         return (stations[lower] + partial.Value, errors[lower] + partial.EstimatedAbsoluteError);
     }
 
+    /// <summary>Finds the curve parameter for a cumulative length. An unresolved parameter or exhausted budget raises an exception.</summary>
     public ArcLengthInversion Invert(double station, int maximumIterations = 64)
     {
         Check.Argument(station, 0, Length, EvaluationSide.Automatic);

@@ -5,12 +5,18 @@ using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.Math.Numerics;
 
+/// <summary>Adaptive integration tolerances and finite subdivision limits.</summary>
 public sealed class QuadratureSettings
 {
+    /// <summary>Absolute error target in integral units.</summary>
     public double AbsoluteTolerance { get; }
+    /// <summary>Dimensionless error target relative to the integral magnitude.</summary>
     public double RelativeTolerance { get; }
+    /// <summary>Subdivision depth limit per branch.</summary>
     public int MaximumDepth { get; }
+    /// <summary>Upper limit on function evaluations.</summary>
     public int MaximumEvaluations { get; }
+    /// <summary>Sets absolute and relative error targets with bounded depth and evaluation count.</summary>
     public QuadratureSettings(double absoluteTolerance = 1e-8, double relativeTolerance = 1e-10,
         int maximumDepth = 20, int maximumEvaluations = 100000)
     {
@@ -37,11 +43,19 @@ public sealed class QuadratureSettings
     }
 }
 
+/// <summary>Integral and estimated numerical error with the work performed.</summary>
+/// <param name="Value">Signed integral in integrand units times argument units.</param>
+/// <param name="EstimatedAbsoluteError">Estimated absolute discrepancy in output units. This is not a rigorous enclosure.</param>
+/// <param name="Evaluations">Number of integrand evaluations.</param>
+/// <param name="Subintervals">Number of final integration panels.</param>
 public readonly record struct QuadratureResult(double Value, double EstimatedAbsoluteError, int Evaluations, int Subintervals);
 
+/// <summary>The requested numerical tolerance could not be reached within the solver limits.</summary>
 public sealed class NumericalConvergenceException : InvalidOperationException
 {
+    /// <summary>Number of iterations performed.</summary>
     public int Iterations { get; }
+    /// <summary>Stage-specific numerical discrepancy in the units of the failed check.</summary>
     public double Residual { get; }
     internal (double Start, double End)? ParameterInterval { get; init; }
     internal (string Quantity, string Unit, double Limit)? ResidualBudget { get; init; }
@@ -57,6 +71,7 @@ public static class AdaptiveGaussKronrod
     internal static IEnumerable<(double Argument, double Weight)> WeightedNodes(double a, double b) =>
         GaussKronrod.WeightedNodes(a, b);
 
+    /// <summary>Integrates the supplied scalar function using adaptive Gaussâ€“Kronrod panels. Exhausting the limits raises a convergence exception.</summary>
     public static QuadratureResult Integrate(Func<double, double> function, double minimum, double maximum,
         QuadratureSettings? settings = null) => Integrate(function, minimum, maximum, settings, null);
 

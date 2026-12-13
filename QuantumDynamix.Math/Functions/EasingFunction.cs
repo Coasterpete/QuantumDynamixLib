@@ -42,19 +42,34 @@ public enum EasingKind
     /// <summary>Symmetric seventh-order transition with three zero endpoint derivatives.</summary>
     SmoothShoulder = 16
 }
-public enum EasingDirection { In, Out, InOut }
+/// <summary>Placement of the transition acceleration along the normalized interval.</summary>
+public enum EasingDirection
+{
+    /// <summary>Applies the forward easing branch.</summary>
+    In,
+    /// <summary>Applies the mirrored easing branch.</summary>
+    Out,
+    /// <summary>Applies paired entering and leaving branches.</summary>
+    InOut
+}
 
 /// <summary>Normalized transitions. Sine and Cosine remain distinct presets with shared mathematics.</summary>
 public sealed class EasingFunction : IScalarFunction
 {
     internal KernelEasing Kernel { get; }
+    /// <summary>Selected definition variant.</summary>
     public EasingKind Kind => (EasingKind)Kernel.Kind;
+    /// <summary>Orientation of the easing transition.</summary>
     public EasingDirection Direction => (EasingDirection)Kernel.Direction;
+    /// <summary>Lower endpoint of the independent variable.</summary>
     public double Minimum => Kernel.Minimum;
+    /// <summary>Upper endpoint of the independent variable.</summary>
     public double Maximum => Kernel.Maximum;
+    /// <summary>Ordered coordinates where the active piece or derivative continuity may change.</summary>
     public IReadOnlyList<double> Breakpoints => Kernel.Breakpoints;
     internal (double Start, double End, double Value) PlateauParameters => Kernel.PlateauParameters;
 
+    /// <summary>Selects a normalized transition and direction with optional plateau coordinates.</summary>
     public EasingFunction(EasingKind kind = EasingKind.Linear, EasingDirection direction = EasingDirection.In,
         double holdStart = 0.25, double holdEnd = 0.75, double holdValue = 0.5)
         : this(new KernelEasing((KernelEasingKind)kind, (KernelEasingDirection)direction, holdStart, holdEnd, holdValue)) { }
@@ -74,6 +89,7 @@ public sealed class EasingFunction : IScalarFunction
         EasingDirection direction = EasingDirection.Out) =>
         new((KernelEasing)MathFunction.Elastic(damping, period, (MathEasingDirection)direction).Kernel);
 
+    /// <summary>Wraps caller-supplied normalized values and sided derivatives.</summary>
     public static EasingFunction Custom(Func<double, EvaluationSide, ScalarJet> function,
         EasingDirection direction = EasingDirection.In, IEnumerable<double>? breakpoints = null)
     {
@@ -82,6 +98,7 @@ public sealed class EasingFunction : IScalarFunction
             (KernelEasingDirection)direction, breakpoints));
     }
 
+    /// <summary>Evaluates the value and available derivatives at the requested coordinate and side.</summary>
     public ScalarJet Evaluate(double argument, EvaluationSide side = EvaluationSide.Automatic) =>
         ScalarJet.FromKernel(Kernel.Evaluate(argument, (KernelSide)side));
 
@@ -92,14 +109,21 @@ public sealed class EasingFunction : IScalarFunction
 public sealed class RiseHoldFallEnvelope : IScalarFunction
 {
     internal KernelEnvelope Kernel { get; }
+    /// <summary>Normalized coordinate where the rising segment ends.</summary>
     public double RiseEnd => Kernel.RiseEnd;
+    /// <summary>Normalized coordinate where the falling segment starts.</summary>
     public double FallStart => Kernel.FallStart;
+    /// <summary>Lower endpoint of the independent variable.</summary>
     public double Minimum => Kernel.Minimum;
+    /// <summary>Upper endpoint of the independent variable.</summary>
     public double Maximum => Kernel.Maximum;
+    /// <summary>Ordered coordinates where the active piece or derivative continuity may change.</summary>
     public IReadOnlyList<double> Breakpoints => Kernel.Breakpoints;
 
+    /// <summary>Joins rising and falling transitions across a constant plateau.</summary>
     public RiseHoldFallEnvelope(double riseEnd = 0.25, double fallStart = 0.75) => Kernel = new(riseEnd, fallStart);
 
+    /// <summary>Evaluates the value and available derivatives at the requested coordinate and side.</summary>
     public ScalarJet Evaluate(double argument, EvaluationSide side = EvaluationSide.Automatic) =>
         ScalarJet.FromKernel(Kernel.Evaluate(argument, (KernelSide)side));
 }

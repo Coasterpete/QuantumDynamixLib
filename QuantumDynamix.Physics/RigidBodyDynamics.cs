@@ -6,6 +6,7 @@ namespace QuantumDynamix.Physics;
 /// <summary>Unconstrained Newton-Euler equations, independent of any time-stepping method.</summary>
 public static class RigidBodyDynamics
 {
+    /// <summary>Computes instantaneous motion from the supplied loads and body inertia.</summary>
     public static RigidBodyDerivative EvaluateDerivative(
         RigidBodyMassProperties properties, RigidBodyState state, RigidBodyLoads loads)
     {

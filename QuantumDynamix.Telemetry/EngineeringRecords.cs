@@ -6,21 +6,58 @@ using QuantumDynamix.Math;
 
 namespace QuantumDynamix.Telemetry;
 
-public enum EngineeringValidity { Unavailable, Valid, Unresolved, Indeterminate }
+/// <summary>Availability and identifiability of one engineering channel.</summary>
+public enum EngineeringValidity
+{
+    /// <summary>No value is supplied.</summary>
+    Unavailable,
+    /// <summary>A value is supplied, including an explicit zero.</summary>
+    Valid,
+    /// <summary>Evidence is insufficient to determine the requested quantity.</summary>
+    Unresolved,
+    /// <summary>The available constraints do not determine a single value.</summary>
+    Indeterminate
+}
 
 /// <summary>Basis of a reported engineering result. A sampled result carries no continuous enclosure.</summary>
-public enum EngineeringEvidence { Unspecified, NumericalEstimate, Sampled, ConservativeBound, Measured }
+public enum EngineeringEvidence
+{
+    /// <summary>No evidence class was declared.</summary>
+    Unspecified,
+    /// <summary>Numerical estimate without a guaranteed enclosure.</summary>
+    NumericalEstimate,
+    /// <summary>Evidence at discrete samples only.</summary>
+    Sampled,
+    /// <summary>An enclosing bound for the declared model and domain.</summary>
+    ConservativeBound,
+    /// <summary>Value obtained from measurement.</summary>
+    Measured
+}
 
-public enum EngineeringFidelity { LevelA, LevelB, LevelC }
+/// <summary>Model level used to produce the recorded snapshot.</summary>
+public enum EngineeringFidelity
+{
+    /// <summary>Prescribed path motion.</summary>
+    LevelA,
+    /// <summary>Kinematic vehicle placement on the route.</summary>
+    LevelB,
+    /// <summary>Physical vehicle model. This label alone does not establish qualification.</summary>
+    LevelC
+}
 
 /// <summary>A value and its validity. The default is unavailable. Valid zero is represented explicitly.</summary>
 public readonly record struct EngineeringValue<T> where T : struct
 {
+    /// <summary>Whether the channel carries an identified value.</summary>
     public EngineeringValidity Validity { get; }
+    /// <summary>Stored channel value only when valid.</summary>
     public T? Value { get; }
+    /// <summary>Basis for the reported quantity.</summary>
     public EngineeringEvidence Evidence { get; }
+    /// <summary>Optional explanation of the channel state.</summary>
     public string? Reason { get; }
 
+    /// <summary>Requires a value exactly when validity indicates a valid channel.</summary>
     [JsonConstructor]
     public EngineeringValue(EngineeringValidity validity, T? value, EngineeringEvidence evidence = EngineeringEvidence.Unspecified,
         string? reason = null)
@@ -32,6 +69,7 @@ public readonly record struct EngineeringValue<T> where T : struct
         (Validity, Value, Evidence, Reason) = (validity, value, evidence, reason);
     }
 
+    /// <summary>Creates a valid channel with the supplied value and evidence class.</summary>
     public static EngineeringValue<T> FromValue(T value, EngineeringEvidence evidence = EngineeringEvidence.Unspecified) =>
         new(EngineeringValidity.Valid, value, evidence);
 }
@@ -67,16 +105,26 @@ public readonly record struct EngineeringVibrationSample(string PointId, string 
 /// Interpolation requires a channel-specific contract covering both samples and the interval between them.</remarks>
 public sealed class EngineeringSnapshot
 {
+    /// <summary>Simulation timestamp in seconds.</summary>
     public double TimeSeconds { get; }
+    /// <summary>Revision of the topology used by this snapshot.</summary>
     public long TopologyRevision { get; }
+    /// <summary>Model level used for this observation.</summary>
     public EngineeringFidelity Fidelity { get; }
+    /// <summary>Accepted body observations in world coordinates.</summary>
     public IReadOnlyList<EngineeringBodySample> Bodies { get; }
+    /// <summary>Wheel spin and phase observations for this timestamp.</summary>
     public IReadOnlyList<EngineeringWheelSample> Wheels { get; }
+    /// <summary>Contact observations for this timestamp.</summary>
     public IReadOnlyList<EngineeringContactSample> Contacts { get; }
+    /// <summary>Accepted device observations.</summary>
     public IReadOnlyList<EngineeringDeviceSample> Devices { get; }
+    /// <summary>Air channel observations at the snapshot time.</summary>
     public IReadOnlyList<EngineeringAirSample> Air { get; }
+    /// <summary>Vibration channel observations at the snapshot time.</summary>
     public IReadOnlyList<EngineeringVibrationSample> Vibration { get; }
 
+    /// <summary>Copies observations for one accepted simulation time and topology revision.</summary>
     public EngineeringSnapshot(double timeSeconds, long topologyRevision, EngineeringFidelity fidelity,
         IReadOnlyList<EngineeringBodySample>? bodies = null, IReadOnlyList<EngineeringWheelSample>? wheels = null,
         IReadOnlyList<EngineeringContactSample>? contacts = null, IReadOnlyList<EngineeringDeviceSample>? devices = null,
@@ -132,7 +180,18 @@ public sealed class EngineeringSnapshot
     }
 }
 
-public enum EngineeringEventPhase { Observation, ProtectedState, Command, Outcome }
+/// <summary>Ordering phase within a same-time event pass.</summary>
+public enum EngineeringEventPhase
+{
+    /// <summary>Observation before protected-state processing.</summary>
+    Observation,
+    /// <summary>Update of protected operational state.</summary>
+    ProtectedState,
+    /// <summary>Command processing after protected-state updates.</summary>
+    Command,
+    /// <summary>Observed command outcome.</summary>
+    Outcome
+}
 
 /// <summary>A discrete event with stable source ID, phase, and within-phase order at a simulation time.</summary>
 /// <remarks>Pass starts at zero. Later passes represent additional same-time work caused by an earlier pass.
@@ -156,17 +215,25 @@ public readonly record struct EngineeringContactResultant(string GroupId, Vector
 /// <summary>An immutable accepted interval and the point state on its post-event side.</summary>
 public sealed class AcceptedStepRecord
 {
+    /// <summary>Nonnegative record sequence number.</summary>
     public long Sequence { get; }
+    /// <summary>Start time in seconds.</summary>
     public double StartTimeSeconds { get; }
+    /// <summary>Accepted endpoint and its simulation timestamp.</summary>
     public EngineeringSnapshot Snapshot { get; }
+    /// <summary>Events ordered by time, pass, phase and order in the open-start, closed-end interval.</summary>
     public IReadOnlyList<EngineeringEvent> Events { get; }
+    /// <summary>Individual world impulses in NÂ·s and interval-average forces in N with independent validity.</summary>
     public IReadOnlyList<EngineeringContactLoad> ContactLoads { get; }
+    /// <summary>Grouped world resultants with validity independent of individual reactions.</summary>
     public IReadOnlyList<EngineeringContactResultant> ContactResultants { get; }
 
+    /// <summary>Copies the accepted interval data and checks event ordering and load identities.</summary>
     public AcceptedStepRecord(long sequence, double startTimeSeconds, EngineeringSnapshot snapshot,
         IReadOnlyList<EngineeringEvent>? events = null, IReadOnlyList<EngineeringContactLoad>? contactLoads = null)
         : this(sequence, startTimeSeconds, snapshot, events, contactLoads, null) { }
 
+    /// <summary>Copies the accepted interval data and checks event ordering and load identities.</summary>
     [JsonConstructor]
     public AcceptedStepRecord(long sequence, double startTimeSeconds, EngineeringSnapshot snapshot,
         IReadOnlyList<EngineeringEvent>? events, IReadOnlyList<EngineeringContactLoad>? contactLoads,

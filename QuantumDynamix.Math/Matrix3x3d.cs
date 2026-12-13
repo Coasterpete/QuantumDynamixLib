@@ -5,16 +5,26 @@ namespace QuantumDynamix.Math;
 /// <summary>A finite 3-by-3 matrix; Mij denotes row i, column j. Vectors are columns.</summary>
 public readonly record struct Matrix3x3d
 {
+    /// <summary>Entry in row 1, column 1.</summary>
     public double M11 { get; }
+    /// <summary>Entry in row 1, column 2.</summary>
     public double M12 { get; }
+    /// <summary>Entry in row 1, column 3.</summary>
     public double M13 { get; }
+    /// <summary>Entry in row 2, column 1.</summary>
     public double M21 { get; }
+    /// <summary>Entry in row 2, column 2.</summary>
     public double M22 { get; }
+    /// <summary>Entry in row 2, column 3.</summary>
     public double M23 { get; }
+    /// <summary>Entry in row 3, column 1.</summary>
     public double M31 { get; }
+    /// <summary>Entry in row 3, column 2.</summary>
     public double M32 { get; }
+    /// <summary>Entry in row 3, column 3.</summary>
     public double M33 { get; }
 
+    /// <summary>Stores finite matrix entries in row order.</summary>
     public Matrix3x3d(
         double m11, double m12, double m13,
         double m21, double m22, double m23,
@@ -38,13 +48,16 @@ public readonly record struct Matrix3x3d
         M33 = m33;
     }
 
+    /// <summary>Diagonal matrix with unit diagonal.</summary>
     public static Matrix3x3d Identity => Diagonal(1, 1, 1);
 
+    /// <summary>Constructs a matrix with the three specified diagonal entries and zero elsewhere.</summary>
     public static Matrix3x3d Diagonal(double x, double y, double z) => new(
         x, 0, 0,
         0, y, 0,
         0, 0, z);
 
+    /// <summary>Exchanges row and column indices.</summary>
     public Matrix3x3d Transposed() => new(
         M11, M21, M31,
         M12, M22, M32,
@@ -54,11 +67,13 @@ public readonly record struct Matrix3x3d
     public Vector3d SolvePositiveDefinite(Vector3d rightHandSide) =>
         new Cholesky3x3(this).Solve(rightHandSide);
 
+    /// <summary>Multiplies using column-vector convention.</summary>
     public static Vector3d operator *(Matrix3x3d matrix, Vector3d vector) => new(
         matrix.M11 * vector.X + matrix.M12 * vector.Y + matrix.M13 * vector.Z,
         matrix.M21 * vector.X + matrix.M22 * vector.Y + matrix.M23 * vector.Z,
         matrix.M31 * vector.X + matrix.M32 * vector.Y + matrix.M33 * vector.Z);
 
+    /// <summary>Multiplies using column-vector convention.</summary>
     public static Matrix3x3d operator *(Matrix3x3d left, Matrix3x3d right) => new(
         left.M11 * right.M11 + left.M12 * right.M21 + left.M13 * right.M31,
         left.M11 * right.M12 + left.M12 * right.M22 + left.M13 * right.M32,

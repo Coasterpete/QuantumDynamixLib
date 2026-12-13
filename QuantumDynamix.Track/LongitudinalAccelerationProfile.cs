@@ -17,9 +17,13 @@ public sealed class LongitudinalAccelerationProfile
     private readonly TrajectoryPanel[] panels;
     private readonly int requiredContinuityOrder;
 
+    /// <summary>Independent coordinate in seconds or metres.</summary>
     public ProfileDomain Domain { get; }
+    /// <summary>Lower endpoint in the declared domain.</summary>
     public double Start { get; }
+    /// <summary>Upper endpoint in the declared domain.</summary>
     public double End { get; }
+    /// <summary>Ordered authored acceleration regions.</summary>
     public IReadOnlyList<LongitudinalAccelerationBinding> Regions { get; }
     /// <summary>Interior Region boundaries and selected-channel breakpoints, in ascending coordinate order.</summary>
     public IReadOnlyList<double> Breakpoints { get; }

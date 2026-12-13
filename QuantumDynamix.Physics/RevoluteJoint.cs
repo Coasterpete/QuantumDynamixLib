@@ -18,6 +18,7 @@ public readonly record struct RevoluteJointSample(double Angle, double AngularRa
 /// <summary>Pure queries using body-attached frames and world angular velocities.</summary>
 public static class RevoluteJointKinematics
 {
+    /// <summary>Measures hinge alignment, angle and rate at the supplied joint index.</summary>
     public static RevoluteJointSample Evaluate(MultibodySystem system, MultibodyState state, int jointIndex)
     {
         ArgumentNullException.ThrowIfNull(system);
@@ -95,7 +96,9 @@ internal readonly struct RevoluteFrames
 public readonly record struct RevoluteJointReaction(Vector3d ForceOnA, Vector3d CoupleOnA,
     Vector3d TorqueOnA, Vector3d TorqueOnB)
 {
+    /// <summary>World force on body B in newtons.</summary>
     public Vector3d ForceOnB => -ForceOnA;
+    /// <summary>World joint couple on body B in NÂ·m.</summary>
     public Vector3d CoupleOnB => -CoupleOnA;
 }
 
@@ -104,6 +107,8 @@ public readonly record struct RevoluteJointReaction(Vector3d ForceOnA, Vector3d 
 public readonly record struct RevoluteJointImpulse(Vector3d ImpulseOnA, Vector3d CoupleImpulseOnA,
     Vector3d AngularImpulseOnA, Vector3d AngularImpulseOnB)
 {
+    /// <summary>World impulse on body B in NÂ·s.</summary>
     public Vector3d ImpulseOnB => -ImpulseOnA;
+    /// <summary>World angular impulse from the couple on body B in NÂ·mÂ·s.</summary>
     public Vector3d CoupleImpulseOnB => -CoupleImpulseOnA;
 }

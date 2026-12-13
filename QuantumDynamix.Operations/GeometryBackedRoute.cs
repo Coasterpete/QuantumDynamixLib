@@ -16,9 +16,12 @@ public sealed class GeometryBackedRoute
 {
     private readonly DirectedTrackGeometry[] bindings;
     private readonly double[] starts;
+    /// <summary>Ordered directed visits represented by the geometry bindings.</summary>
     public RideRoute Route { get; }
+    /// <summary>Length in metres.</summary>
     public double LengthMetres => starts[^1];
 
+    /// <summary>Resolves directed visits against the supplied geometry bindings.</summary>
     public GeometryBackedRoute(RideRoute route, IReadOnlyList<DirectedTrackGeometry> geometryByVisit)
     {
         ArgumentNullException.ThrowIfNull(route);

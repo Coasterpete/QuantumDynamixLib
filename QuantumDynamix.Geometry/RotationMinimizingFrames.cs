@@ -11,7 +11,9 @@ namespace QuantumDynamix.Geometry;
 /// <summary>Right-handed forward/left/up axes. Positive bank rotates left toward up about forward.</summary>
 public readonly record struct CurveFrame(Vector3d Position, Vector3d Forward, Vector3d Left, Vector3d Up)
 {
+    /// <summary>Maps local coordinates through the frame axes.</summary>
     public Vector3d Transform(Vector3d local) => Forward * local.X + Left * local.Y + Up * local.Z;
+    /// <summary>Rotates the transverse frame about the forward direction by the supplied angle in radians.</summary>
     public CurveFrame Banked(double radians)
     {
         Check.Finite(radians, nameof(radians));
@@ -21,6 +23,9 @@ public readonly record struct CurveFrame(Vector3d Position, Vector3d Forward, Ve
     }
 }
 
+/// <summary>Transported frame at one curve parameter.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="Frame">Orthonormal basis and origin at the sample.</param>
 public readonly record struct FrameNode(double Parameter, CurveFrame Frame);
 
 /// <summary>Deterministic double-reflection transport with adaptive angular error estimates.
@@ -30,11 +35,16 @@ public sealed class RotationMinimizingFrames
     private readonly FrameNode[] nodes;
     private readonly double angularTolerance;
     private readonly int maximumDepth;
+    /// <summary>Spline associated with this result.</summary>
     public SplineCurve3d Curve { get; }
+    /// <summary>Cached samples in increasing coordinate order.</summary>
     public IReadOnlyList<FrameNode> Nodes { get; }
+    /// <summary>Rotation about the tangent associated with closure, in radians.</summary>
     public double? ClosureTwist { get; }
+    /// <summary>Estimated accumulated transport error in radians.</summary>
     public double EstimatedAccumulatedAngularError { get; }
 
+    /// <summary>Transports the initial transverse reference along a regular curve within the angular error budget.</summary>
     public RotationMinimizingFrames(SplineCurve3d curve, Vector3d initialUp, double angularTolerance = 1e-8, int maximumDepth = 20)
     {
         ArgumentNullException.ThrowIfNull(curve);
@@ -74,6 +84,7 @@ public sealed class RotationMinimizingFrames
         { ClosureTwist = System.Math.Atan2(Vector3d.Dot(initial.Forward, Vector3d.Cross(initial.Up, last.Up)), Vector3d.Dot(initial.Up, last.Up)); }
     }
 
+    /// <summary>Evaluates the transported frame at the supplied curve parameter.</summary>
     public CurveFrame Evaluate(double parameter)
     {
         Check.Argument(parameter, Curve.Minimum, Curve.Maximum, EvaluationSide.Automatic);

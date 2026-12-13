@@ -7,7 +7,15 @@ using QuantumDynamix.Math.Timelines;
 
 namespace QuantumDynamix.Track;
 
+/// <summary>Cached heartline station and corresponding derived distance in metres.</summary>
+/// <param name="HeartlineStation">Distance along the reference heartline in metres.</param>
+/// <param name="Station">Cumulative distance from the origin in the path length units.</param>
 public readonly record struct TrackDistanceNode(double HeartlineStation, double Station);
+/// <summary>Heartline location recovered from derived station, with integration and inversion evidence.</summary>
+/// <param name="HeartlineStation">Distance along the reference heartline in metres.</param>
+/// <param name="StationResidual">Station inversion discrepancy in path length units.</param>
+/// <param name="EstimatedLengthError">Estimated integration error in path length units.</param>
+/// <param name="Iterations">Number of iterations performed.</param>
 public readonly record struct TrackDistanceInversion(double HeartlineStation, double StationResidual, double EstimatedLengthError, int Iterations);
 
 /// <summary>Cumulative distance of one derived spine or rail, parameterized by heartline metres.
@@ -20,13 +28,21 @@ public sealed class TrackDistanceMap
     private readonly double[] stations;
     private readonly double[] errors;
     private readonly Func<double, double> rightSpeed;
+    /// <summary>Selected rail identifier, or null for the spine.</summary>
     public string? RailId { get; }
+    /// <summary>Whether the integrated path is the spine.</summary>
     public bool IsSpine => RailId is null;
+    /// <summary>Numerical settings used for the calculation.</summary>
     public QuadratureSettings Settings { get; }
+    /// <summary>Total derived path length in metres.</summary>
     public double Length => stations[^1];
+    /// <summary>Quadrature evidence accumulated during map construction.</summary>
     public QuadratureResult Integration { get; }
+    /// <summary>Cached samples in increasing coordinate order.</summary>
     public IReadOnlyList<TrackDistanceNode> Nodes { get; }
+    /// <summary>Transported-frame error estimate in radians.</summary>
     public double EstimatedFrameAngularError => geometry.Track.Frames.EstimatedAccumulatedAngularError;
+    /// <summary>Numerical allowance for reference station inversion in metres.</summary>
     public double ReferenceStationErrorBudget => geometry.Track.HeartlineStations.Settings.AbsoluteTolerance
         + geometry.Track.HeartlineStations.Settings.RelativeTolerance * geometry.HeartlineLength;
 
@@ -67,6 +83,7 @@ public sealed class TrackDistanceMap
         Nodes = Array.AsReadOnly(heartStations.Select((s, i) => new TrackDistanceNode(s, stations[i])).ToArray());
     }
 
+    /// <summary>Returns cumulative derived distance in metres at the supplied reference station.</summary>
     public double StationAtHeartlineStation(double heartlineStation)
     {
         Check.Argument(heartlineStation, 0, geometry.HeartlineLength, EvaluationSide.Automatic);
@@ -76,6 +93,7 @@ public sealed class TrackDistanceMap
         return stations[lower] + Integrate(heartStations[lower], heartlineStation).Value;
     }
 
+    /// <summary>Recovers the source coordinate from cumulative length within the requested numerical budget.</summary>
     public TrackDistanceInversion Invert(double station, int maximumIterations = 64)
     {
         Check.Argument(station, 0, Length, EvaluationSide.Automatic);
@@ -104,6 +122,7 @@ public sealed class TrackDistanceMap
         throw new NumericalConvergenceException("Derived distance inversion did not meet its station error budget (metres).", maximumIterations, System.Math.Abs(residual) + error);
     }
 
+    /// <summary>Maps named references onto this distance axis.</summary>
     public FeatureStations ResolveFeatures() => new(geometry.Track.ResolveFeatures().Stations.Select(f =>
         new KeyValuePair<string, double>(f.Key, StationAtHeartlineStation(f.Value))));
 

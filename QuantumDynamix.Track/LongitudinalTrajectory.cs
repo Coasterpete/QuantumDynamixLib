@@ -22,6 +22,7 @@ public sealed partial class LongitudinalTrajectory
         this.distance = distance;
     }
 
+    /// <summary>Longitudinal acceleration profile driving the motion.</summary>
     public LongitudinalAccelerationProfile Profile { get; }
 
     internal double DistanceSpeedLowerBound => distance!.SpeedLowerBound;

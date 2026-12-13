@@ -17,7 +17,24 @@ public readonly record struct EngineeringStepContext<TState>(double StartTimeSec
 public readonly record struct EngineeringStepAttempt<TState>(TState State, AcceptedStepRecord? Record, int WorkUsed,
     string? Diagnostic = null);
 
-public enum EngineeringAdvanceStatus { ReachedTarget, Paused, WorkLimit, RecordingBackpressure, Unresolved, Cancelled, PacingBoundary }
+/// <summary>Reason advancement stopped at the last accepted state.</summary>
+public enum EngineeringAdvanceStatus
+{
+    /// <summary>Accepted time reached the requested target.</summary>
+    ReachedTarget,
+    /// <summary>Clock advancement is suspended.</summary>
+    Paused,
+    /// <summary>Advancement stopped at its work budget.</summary>
+    WorkLimit,
+    /// <summary>The recorder could not accept another step.</summary>
+    RecordingBackpressure,
+    /// <summary>Evidence is insufficient to determine the requested quantity.</summary>
+    Unresolved,
+    /// <summary>Cooperative cancellation stopped the operation.</summary>
+    Cancelled,
+    /// <summary>Further advancement would exceed the current pacing allowance.</summary>
+    PacingBoundary
+}
 
 /// <summary>Accepted clock time and termination. Remaining time is simulated time, in seconds.</summary>
 public readonly record struct EngineeringAdvanceResult(EngineeringAdvanceStatus Status, double AcceptedTimeSeconds,
@@ -37,6 +54,7 @@ public sealed class EngineeringSimulationClock<TState>
     private int advancing;
     private int paused;
 
+    /// <summary>Initializes a fixed-step simulation with an accepted state and pacing controls.</summary>
     public EngineeringSimulationClock(double epochSeconds, double nominalStepSeconds, TState initialState, int recordingCapacity = 0)
         : this(new(epochSeconds, nominalStepSeconds, epochSeconds, 1, 0, initialState), recordingCapacity) { }
 
@@ -58,9 +76,13 @@ public sealed class EngineeringSimulationClock<TState>
         if (recordingCapacity > 0) { recording = new(); }
     }
 
+    /// <summary>Captures the current accepted clock state for restart.</summary>
     public EngineeringClockCheckpoint<TState> Capture() { lock (gate) { return checkpoint; } }
+    /// <summary>Most recent accepted state.</summary>
     public AcceptedStepRecord? Latest => Volatile.Read(ref latest);
+    /// <summary>Suspends advancement while retaining the accepted state.</summary>
     public void Pause() => Volatile.Write(ref paused, 1);
+    /// <summary>Allows subsequent advancement from the retained state.</summary>
     public void Resume() => Volatile.Write(ref paused, 0);
 
     /// <summary>Reads and releases the next lossless recording batch. A capacity of zero disables this queue.</summary>

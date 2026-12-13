@@ -12,10 +12,14 @@ namespace QuantumDynamix.Physics;
 /// are supported; this definition supplies neither sidewalls nor an inferred closed wheel solid.</remarks>
 public sealed class CrownedWheelTread
 {
+    /// <summary>Equatorial wheel radius in metres.</summary>
     public double Radius { get; }
+    /// <summary>Half the axial tread width in metres, strictly below the crown radius.</summary>
     public double HalfWidth { get; }
+    /// <summary>Radius of the generating arc in metres.</summary>
     public double CrownRadius { get; }
 
+    /// <summary>Validates the finite crown and positive tread radius across the supplied half-width in metres.</summary>
     public CrownedWheelTread(double radius, double halfWidth, double crownRadius)
     {
         ContactChecks.Positive(radius, nameof(radius));
@@ -38,11 +42,16 @@ public sealed class CrownedWheelTread
 /// uses an explicit wheel body and revolute joint; geometry adds no separate spin state or mass.</summary>
 public sealed class WheelDefinition
 {
+    /// <summary>Ordinal identifier within the owning definition set.</summary>
     public string Id { get; }
+    /// <summary>Zero-based index in the dynamics body order.</summary>
     public int BodyIndex { get; }
+    /// <summary>Wheel frame relative to the body centre of mass, with local X along the axle.</summary>
     public RigidPose3d LocalPose { get; }
+    /// <summary>Finite smooth outer tread used by the patch search.</summary>
     public CrownedWheelTread Tread { get; }
 
+    /// <summary>Attaches a local tread pose to a zero-based body index without adding mass.</summary>
     public WheelDefinition(string id, int bodyIndex, RigidPose3d localPose, CrownedWheelTread tread)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -56,7 +65,14 @@ public sealed class WheelDefinition
     }
 }
 
-public enum RailMaterialSide { PositiveAreaVector = 1, NegativeAreaVector = -1 }
+/// <summary>Orientation of the outward material normal relative to the parametrized surface.</summary>
+public enum RailMaterialSide
+{
+    /// <summary>Outward normal along the oriented area vector.</summary>
+    PositiveAreaVector = 1,
+    /// <summary>Outward normal opposite the oriented area vector.</summary>
+    NegativeAreaVector = -1
+}
 
 /// <summary>Caller-declared regular smooth surface patch. Station bounds are heartline metres;
 /// profile bounds use the existing spline parameter. Edges are search boundaries, not contact features.</summary>
@@ -64,15 +80,24 @@ public enum RailMaterialSide { PositiveAreaVector = 1, NegativeAreaVector = -1 }
 /// checks cannot certify those properties for arbitrary callbacks. No global material solid is inferred.</remarks>
 public sealed class RailContactPatch
 {
+    /// <summary>Ordinal identifier within the owning definition set.</summary>
     public string Id { get; }
+    /// <summary>Identifier of the bound rail.</summary>
     public string RailId { get; }
+    /// <summary>Zero-based section boundary index.</summary>
     public int BoundaryIndex { get; }
+    /// <summary>Lower patch limit in heartline metres.</summary>
     public double StationMinimum { get; }
+    /// <summary>Upper patch limit in heartline metres.</summary>
     public double StationMaximum { get; }
+    /// <summary>Lower limit in section spline parameters.</summary>
     public double ProfileMinimum { get; }
+    /// <summary>Upper limit in section spline parameters.</summary>
     public double ProfileMaximum { get; }
+    /// <summary>Authored direction out of rail material.</summary>
     public RailMaterialSide MaterialSide { get; }
 
+    /// <summary>Defines one smooth search rectangle in heartline metres and section parameter.</summary>
     public RailContactPatch(string id, string railId, int boundaryIndex, double stationMinimum,
         double stationMaximum, double profileMinimum, double profileMaximum, RailMaterialSide materialSide)
     {
@@ -99,16 +124,22 @@ public sealed record WheelRailPair(string WheelId, string PatchId);
 /// <summary>Immutable contact bindings around the existing dynamics system and stationary rails.</summary>
 public sealed class WheelRailContactSystem
 {
+    /// <summary>Body masses, indexing and bilateral joint topology.</summary>
     public MultibodySystem Dynamics { get; }
+    /// <summary>Rail definitions for the bound geometry.</summary>
     public RailGeometry Rails { get; }
+    /// <summary>Wheel definitions in ordinal identifier order.</summary>
     public ReadOnlyCollection<WheelDefinition> Wheels { get; }
+    /// <summary>Smooth search domains in ordinal identifier order.</summary>
     public ReadOnlyCollection<RailContactPatch> Patches { get; }
+    /// <summary>Explicit wheel and patch bindings in deterministic row order.</summary>
     public ReadOnlyCollection<WheelRailPair> Pairs { get; }
     private readonly Dictionary<string, WheelDefinition> wheelIndex;
     internal WheelDefinition Wheel(string id) => wheelIndex[id];
     private readonly Dictionary<string, RailContactPatch> patchIndex;
     internal RailContactPatch Patch(string id) => patchIndex[id];
 
+    /// <summary>Copies and orders unique bindings. Every pair must reference an existing wheel and smooth patch.</summary>
     public WheelRailContactSystem(MultibodySystem dynamics, RailGeometry rails,
         IEnumerable<WheelDefinition> wheels, IEnumerable<RailContactPatch> patches, IEnumerable<WheelRailPair> pairs)
     {

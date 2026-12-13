@@ -9,11 +9,16 @@ namespace QuantumDynamix.Physics;
 /// be represented, including underflow, fail explicitly rather than silently removing support.</remarks>
 public sealed class PowerLawNormalContact
 {
+    /// <summary>Positive stiffness coefficient K in N/m^p for exponent p.</summary>
     public double Coefficient { get; }
+    /// <summary>Dimensionless power of compression, at least one.</summary>
     public double Exponent { get; }
+    /// <summary>Nonnegative rate coefficient in s/m.</summary>
     public double Dissipation { get; }
+    /// <summary>Largest admitted physical compression in metres.</summary>
     public double MaximumCompression { get; }
 
+    /// <summary>Validates the law through the specified maximum compression in metres.</summary>
     public PowerLawNormalContact(double coefficient, double exponent, double dissipation, double maximumCompression)
     {
         ContactChecks.Positive(coefficient, nameof(coefficient));

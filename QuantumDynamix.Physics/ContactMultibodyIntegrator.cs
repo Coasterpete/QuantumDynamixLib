@@ -14,6 +14,7 @@ namespace QuantumDynamix.Physics;
 /// <see cref="StepWithFriction"/> for stationary-rail Coulomb friction.</remarks>
 public static class ContactMultibodyIntegrator
 {
+    /// <summary>Advances a frictionless step in seconds using initial external loads. Throws ContactSolveException on unresolved contact without returning a partial endpoint.</summary>
     public static ContactStepResult Step(WheelRailContactSystem system, MultibodyState state,
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
         ContactSolverSettings settings) => StepEntry(system, state, time, step, evaluateLoads, settings, null);

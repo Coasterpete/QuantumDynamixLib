@@ -11,12 +11,18 @@ namespace QuantumDynamix.Track;
 /// <summary>Stationary physical rail geometry. Queries do not assemble, constrain, or advance a vehicle.</summary>
 public sealed partial class RailGeometry
 {
+    /// <summary>Associated heartline track when available.</summary>
     public HeartlineTrack Track { get; }
+    /// <summary>Rail definitions and spacing requirements.</summary>
     public RailArrangement Arrangement { get; }
+    /// <summary>Numerical settings used for the calculation.</summary>
     public RailValidationSettings Settings { get; }
+    /// <summary>Ordered coordinates where the active piece or derivative continuity may change.</summary>
     public IReadOnlyList<double> Breakpoints { get; }
+    /// <summary>Total reference distance in metres.</summary>
     public double HeartlineLength => Track.HeartlineStations.Length;
 
+    /// <summary>Associates an arrangement with a reference track and explicit validation limits.</summary>
     public RailGeometry(HeartlineTrack track, RailArrangement arrangement, RailValidationSettings settings)
     {
         ArgumentNullException.ThrowIfNull(track);
@@ -43,6 +49,7 @@ public sealed partial class RailGeometry
         Breakpoints = Array.AsReadOnly(points);
     }
 
+    /// <summary>Samples the selected rail at a heartline station in metres using the requested side.</summary>
     public RailSample Evaluate(string railId, double heartlineStation, EvaluationSide side = EvaluationSide.Automatic)
     {
         RailDefinition rail = Arrangement.GetRail(railId);
@@ -68,6 +75,7 @@ public sealed partial class RailGeometry
             sample.SectionFrame.Transform(profile.FirstDerivative));
     }
 
+    /// <summary>Measures the specified separation in metres at one heartline station.</summary>
     public double MeasureSpacing(string spacingId, double heartlineStation, EvaluationSide side = EvaluationSide.Automatic)
     {
         RailSpacingDefinition measure = Arrangement.Spacings.FirstOrDefault(m => m.Id == spacingId)
@@ -91,12 +99,14 @@ public sealed partial class RailGeometry
     internal static Vector3d Difference(RailSample a, RailSample b) =>
         (b.BankedReferenceFrame.Position - a.BankedReferenceFrame.Position) + (b.ReferenceDisplacement - a.ReferenceDisplacement);
 
+    /// <summary>Integrates rail speed against heartline station for the selected rail.</summary>
     public TrackDistanceMap CreateRailDistanceMap(string railId, QuadratureSettings? settings = null)
     {
         Arrangement.GetRail(railId);
         return new(this, railId, settings);
     }
 
+    /// <summary>Integrates spine speed against heartline station.</summary>
     public TrackDistanceMap CreateSpineDistanceMap(QuadratureSettings? settings = null) => new(this, null, settings);
 
     internal TrackOffsetSample EvaluateCenterline(string? railId, double station, EvaluationSide side) =>

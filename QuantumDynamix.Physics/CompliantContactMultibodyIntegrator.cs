@@ -9,14 +9,22 @@ namespace QuantumDynamix.Physics;
 /// Travel sampling is bounded inspection, not continuous collision detection or a force-error bound.</summary>
 public sealed class CompliantContactStepSettings
 {
+    /// <summary>Geometry and search controls for the declared contact patches.</summary>
     public ContactGeometrySettings Geometry { get; }
+    /// <summary>Joint solver controls used with the compliant model.</summary>
     public ConstrainedSolverSettings Joints { get; }
+    /// <summary>Per-step point movement limit in metres.</summary>
     public double MaximumPointTravel { get; }
+    /// <summary>Per-step rotation limit in radians.</summary>
     public double MaximumAngularStep { get; }
+    /// <summary>Maximum numerical translation correction in metres.</summary>
     public double MaximumPositionCorrection { get; }
+    /// <summary>Maximum numerical attitude correction in radians.</summary>
     public double MaximumOrientationCorrection { get; }
+    /// <summary>Number of discrete travel checks, from 2 through 1024. Intervening events may be missed.</summary>
     public int TravelSamples { get; }
 
+    /// <summary>Validates per-step motion and correction limits in metres and radians.</summary>
     public CompliantContactStepSettings(double maximumPointTravel, double maximumAngularStep,
         double maximumPositionCorrection, double maximumOrientationCorrection,
         ContactGeometrySettings? geometry = null, ConstrainedSolverSettings? joints = null, int travelSamples = 4)
@@ -46,17 +54,25 @@ public readonly record struct CompliantContactEnergyDiagnostics(double InitialMe
     double MidpointDissipation, double IntegrationEnergyResidual, double ProjectionKineticEnergyChange,
     double ProjectionElasticEnergyChange);
 
+/// <summary>Accepted step under the specified normal laws with midpoint energy accounting.</summary>
 public sealed class CompliantContactStepResult
 {
+    /// <summary>Accepted endpoint with constraints restored.</summary>
     public MultibodyState State => JointStep.State;
     /// <summary>Existing instantaneous endpoint joint reactions/derivatives and numerical corrections.
     /// ConstraintLoads remain bilateral joint loads only.</summary>
     public ConstrainedStepResult JointStep { get; }
+    /// <summary>Predicted endpoint before numerical projection.</summary>
     public MultibodyState UnprojectedState { get; }
+    /// <summary>Contact evaluation before the step.</summary>
     public CompliantContactEvaluation InitialContacts { get; }
+    /// <summary>Contact evaluation used for midpoint work.</summary>
     public CompliantContactEvaluation MidpointContacts { get; }
+    /// <summary>Contact evaluation at the predicted endpoint.</summary>
     public CompliantContactEvaluation UnprojectedContacts { get; }
+    /// <summary>Contacts reevaluated at the corrected endpoint.</summary>
     public CompliantContactEvaluation AcceptedContacts { get; }
+    /// <summary>Energy balance in joules including numerical correction terms.</summary>
     public CompliantContactEnergyDiagnostics Energy { get; }
 
     internal CompliantContactStepResult(ConstrainedStepResult joints, CompliantContactEvaluation initial,
@@ -80,6 +96,7 @@ public sealed class CompliantContactStepResult
 /// is supplied. Second-order smooth-branch behavior does not establish contact-transition accuracy.</remarks>
 public static class CompliantContactMultibodyIntegrator
 {
+    /// <summary>Advances the declared compliant model in seconds with midpoint loads and bounded travel checks.</summary>
     public static CompliantContactStepResult Step(CompliantWheelRailContactModel model, MultibodyState state,
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
         CompliantContactStepSettings settings)

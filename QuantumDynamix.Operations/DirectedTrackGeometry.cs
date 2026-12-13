@@ -14,12 +14,18 @@ namespace QuantumDynamix.Operations;
 /// for a world-space junction query. Edge station is heartline arc length.</remarks>
 public sealed class DirectedTrackGeometry
 {
+    /// <summary>Directed network edge associated with this geometry.</summary>
     public RideEdge Edge { get; }
+    /// <summary>Stationary geometry bound to the route edge.</summary>
     public RailGeometry Rails { get; }
+    /// <summary>Caller revision identifying the input snapshot.</summary>
     public long Revision { get; }
+    /// <summary>Heartline station at the binding start in metres.</summary>
     public double StartHeartlineMetres { get; }
+    /// <summary>Heartline station at the binding end in metres.</summary>
     public double EndHeartlineMetres { get; }
 
+    /// <summary>Associates an edge with a revision and a heartline interval in metres.</summary>
     public DirectedTrackGeometry(RideEdge edge, RailGeometry rails, long revision, double startHeartlineMetres, double endHeartlineMetres)
     {
         ArgumentNullException.ThrowIfNull(edge);
@@ -79,7 +85,20 @@ public readonly record struct RailJunctionMatch(string FromRailId, string ToRail
 /// <summary>Physical seam tolerances in metres and radians.</summary>
 public readonly record struct RailJunctionTolerances(double PositionMetres, double GaugeMetres, double AngleRadians);
 
-public enum RailJunctionStatus { Aligned, Mismatch, AmbiguousCorrespondence, Unresolved, DockNotReady }
+/// <summary>Geometry admission outcome at a route junction.</summary>
+public enum RailJunctionStatus
+{
+    /// <summary>Corresponding rail ends satisfy the requested checks.</summary>
+    Aligned,
+    /// <summary>Corresponding rail ends exceed a junction tolerance.</summary>
+    Mismatch,
+    /// <summary>Rail identities cannot be paired unambiguously.</summary>
+    AmbiguousCorrespondence,
+    /// <summary>Evidence is insufficient to determine the requested quantity.</summary>
+    Unresolved,
+    /// <summary>Required dock alignment has not been established.</summary>
+    DockNotReady
+}
 
 /// <summary>Validation of one directed seam, with observed mismatches and a convex-hull control bound for matched profiles.</summary>
 /// <remarks>The control bound covers the profiles in the evaluated section frames with a world-resolution allowance.

@@ -9,21 +9,35 @@ namespace QuantumDynamix.Physics;
 /// bounds Cholesky pivots after unit-diagonal scaling and relative LU pivots after row scaling.</remarks>
 public sealed class ConstrainedSolverSettings
 {
+    /// <summary>Shared immutable numerical defaults.</summary>
     public static ConstrainedSolverSettings Default { get; } = new();
 
+    /// <summary>Numerical limits on angular constraint errors.</summary>
     public AngularConstraintSettings AngularConstraints { get; }
+    /// <summary>Maximum positional residual in metres.</summary>
     public double PositionTolerance { get; }
+    /// <summary>Linear velocity residual limit in m/s.</summary>
     public double VelocityTolerance { get; }
+    /// <summary>Dimensionless scaled Newton residual limit.</summary>
     public double NonlinearTolerance { get; }
+    /// <summary>Scaled normwise backward error limit.</summary>
     public double LinearSolveTolerance { get; }
+    /// <summary>Dimensionless lower bound on acceptable scaled pivots.</summary>
     public double MinimumScaledPivot { get; }
+    /// <summary>Positive velocity scale floor in m/s.</summary>
     public double LinearVelocityScale { get; }
+    /// <summary>Positive angular rate scale floor in rad/s.</summary>
     public double AngularVelocityScale { get; }
+    /// <summary>Relative step for numerical differentiation.</summary>
     public double FiniteDifferenceStep { get; }
+    /// <summary>Maximum Newton iterations per solve.</summary>
     public int MaxNonlinearIterations { get; }
+    /// <summary>Maximum iterations for a constraint projection.</summary>
     public int MaxProjectionIterations { get; }
+    /// <summary>Trial limit for line search.</summary>
     public int MaxLineSearchIterations { get; }
 
+    /// <summary>Validates positive solve tolerances, velocity scales and iteration limits.</summary>
     public ConstrainedSolverSettings(
         double positionTolerance = 1e-10,
         double velocityTolerance = 1e-10,
@@ -42,6 +56,7 @@ public sealed class ConstrainedSolverSettings
     {
     }
 
+    /// <summary>Validates positive solve tolerances, velocity scales and iteration limits.</summary>
     public ConstrainedSolverSettings(AngularConstraintSettings angularConstraints,
         double positionTolerance = 1e-10, double velocityTolerance = 1e-10,
         double nonlinearTolerance = 1e-11, double linearSolveTolerance = 1e-11,

@@ -18,11 +18,16 @@ public readonly record struct RegionJoinDiagnostic(
 /// <summary>A resolved interval of heartline metres or caller-relative authoring seconds with named scalar channels.</summary>
 public sealed class Region
 {
+    /// <summary>Independent coordinate in seconds or metres.</summary>
     public ProfileDomain Domain { get; }
+    /// <summary>Lower endpoint in the declared domain.</summary>
     public double Start { get; }
+    /// <summary>Upper endpoint in the declared domain.</summary>
     public double End { get; }
+    /// <summary>Scalar profiles indexed by the declared channel identities.</summary>
     public IReadOnlyDictionary<string, ScalarTimeline> Channels { get; }
 
+    /// <summary>Groups named channels over a common time or distance interval.</summary>
     public Region(ProfileDomain domain, double start, double end,
         IEnumerable<KeyValuePair<string, ScalarTimeline>> channels)
     {

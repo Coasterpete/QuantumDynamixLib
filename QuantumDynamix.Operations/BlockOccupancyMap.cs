@@ -4,10 +4,25 @@ using System.Linq;
 
 namespace QuantumDynamix.Operations;
 
-public enum RouteTopology { Open, Closed }
+/// <summary>Boundary convention for the route coordinate.</summary>
+public enum RouteTopology
+{
+    /// <summary>Route with distinct ends.</summary>
+    Open,
+    /// <summary>Route whose last station joins its first.</summary>
+    Closed
+}
 
 /// <summary>Occupancy of a block by the train supplied to the query.</summary>
-public enum BlockOccupancy { Unknown, Unoccupied, Occupied }
+public enum BlockOccupancy
+{
+    /// <summary>Insufficient evidence of occupancy. Do not treat the block as clear.</summary>
+    Unknown,
+    /// <summary>Block verified clear for the supplied footprint.</summary>
+    Unoccupied,
+    /// <summary>The footprint occupies the block.</summary>
+    Occupied
+}
 
 /// <summary>A half-open block in heartline metres. A descending pair wraps on a closed route.</summary>
 public sealed record BlockSection(string Id, double StartStationMetres, double EndStationMetres);
@@ -23,16 +38,24 @@ public sealed record BlockSection(string Id, double StartStationMetres, double E
 public readonly record struct TrainRouteExtent(
     string RouteId, double RearStationMetres, double FrontStationMetres, bool WrapsAtSeam);
 
+/// <summary>One block identifier and its occupancy assessment.</summary>
+/// <param name="BlockId">Identifier of the assessed block.</param>
+/// <param name="Occupancy">Result of the footprint intersection check.</param>
 public readonly record struct BlockOccupancySample(string BlockId, BlockOccupancy Occupancy);
 
 /// <summary>An immutable set of disjoint block interiors on one route in heartline metres.</summary>
 public sealed class BlockOccupancyMap
 {
+    /// <summary>Identifier of the route supporting this map.</summary>
     public string RouteId { get; }
+    /// <summary>Length in metres.</summary>
     public double LengthMetres { get; }
+    /// <summary>Open or closed station convention.</summary>
     public RouteTopology Topology { get; }
+    /// <summary>Block intervals in the occupancy map.</summary>
     public IReadOnlyList<BlockSection> Blocks { get; }
 
+    /// <summary>Validates block locations against the route length and topology.</summary>
     public BlockOccupancyMap(
         string routeId, double lengthMetres, RouteTopology topology, IEnumerable<BlockSection> blocks)
     {

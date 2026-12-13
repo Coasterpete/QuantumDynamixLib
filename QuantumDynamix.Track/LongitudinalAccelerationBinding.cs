@@ -10,11 +10,15 @@ public sealed class LongitudinalAccelerationBinding
 {
     private readonly ScalarTimeline timeline;
 
+    /// <summary>Source interval containing the acceleration channel.</summary>
     public Region Region { get; }
+    /// <summary>Identifier of the selected acceleration profile.</summary>
     public string ChannelId { get; }
+    /// <summary>Independent coordinate in seconds or metres.</summary>
     public ProfileDomain Domain => Region.Domain;
     internal bool UsesRejectBoundary => timeline.Boundary == BoundaryPolicy.Reject;
 
+    /// <summary>Binds a region channel to longitudinal acceleration in m/s².</summary>
     public LongitudinalAccelerationBinding(Region region, string channelId)
     {
         ArgumentNullException.ThrowIfNull(region);

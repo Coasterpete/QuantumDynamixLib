@@ -8,6 +8,7 @@ namespace QuantumDynamix.Track;
 /// <summary>Absolute integration targets in metres and metres per second for one time trajectory.</summary>
 public sealed class TimeTrajectorySettings
 {
+    /// <summary>Sets positive station and velocity error budgets for time integration.</summary>
     public TimeTrajectorySettings(double stationAbsoluteToleranceMetres, double velocityAbsoluteToleranceMetresPerSecond,
         int maximumDepth, int maximumWork)
     {
@@ -21,7 +22,9 @@ public sealed class TimeTrajectorySettings
         MaximumWork = maximumWork;
     }
 
+    /// <summary>Station absolute tolerance in metres.</summary>
     public double StationAbsoluteToleranceMetres { get; }
+    /// <summary>Velocity absolute tolerance in m/s.</summary>
     public double VelocityAbsoluteToleranceMetresPerSecond { get; }
     /// <summary>Subdivision depth per quadrature call, starting at zero.</summary>
     public int MaximumDepth { get; }
@@ -32,6 +35,7 @@ public sealed class TimeTrajectorySettings
 /// <summary>Absolute integration targets in seconds and metres per second for one forward distance trajectory.</summary>
 public sealed class DistanceTrajectorySettings
 {
+    /// <summary>Sets positive time and velocity error budgets for forward distance integration.</summary>
     public DistanceTrajectorySettings(double elapsedTimeAbsoluteToleranceSeconds, double velocityAbsoluteToleranceMetresPerSecond,
         int maximumDepth, int maximumWork)
     {
@@ -45,7 +49,9 @@ public sealed class DistanceTrajectorySettings
         MaximumWork = maximumWork;
     }
 
+    /// <summary>Elapsed time absolute tolerance in seconds.</summary>
     public double ElapsedTimeAbsoluteToleranceSeconds { get; }
+    /// <summary>Velocity absolute tolerance in m/s.</summary>
     public double VelocityAbsoluteToleranceMetresPerSecond { get; }
     /// <summary>Subdivision depth per original positivity panel and per quadrature call, starting at zero.</summary>
     public int MaximumDepth { get; }
@@ -59,6 +65,7 @@ public sealed class DistanceTrajectorySettings
 /// <summary>Estimated absolute integration and accumulation errors. These estimates are not certified error bounds.</summary>
 public readonly record struct TrajectoryErrorEstimate
 {
+    /// <summary>Stores absolute errors in seconds, metres and m/s.</summary>
     public TrajectoryErrorEstimate(double elapsedTimeSeconds, double stationMetres, double velocityMetresPerSecond)
     {
         TrajectoryValidation.Nonnegative(elapsedTimeSeconds, nameof(elapsedTimeSeconds));
@@ -69,8 +76,11 @@ public readonly record struct TrajectoryErrorEstimate
         VelocityMetresPerSecond = velocityMetresPerSecond;
     }
 
+    /// <summary>Estimated absolute time error in seconds.</summary>
     public double ElapsedTimeSeconds { get; }
+    /// <summary>Estimated absolute station error in metres.</summary>
     public double StationMetres { get; }
+    /// <summary>Estimated absolute speed error in m/s.</summary>
     public double VelocityMetresPerSecond { get; }
 }
 
@@ -83,15 +93,24 @@ public readonly record struct AccelerationRange(double LowerMetresPerSecondSquar
 public delegate AccelerationRange? AccelerationRangeProvider(LongitudinalAccelerationBinding binding,
     double startStationMetres, double endStationMetres);
 
+/// <summary>Cause of trajectory construction or evaluation failure.</summary>
 public enum TrajectoryFailureCode
 {
+    /// <summary>Sided values or derivatives exceed the required join tolerance.</summary>
     ContinuityRequirementFailed,
+    /// <summary>Required acceleration enclosure was not supplied.</summary>
     MissingAccelerationBounds,
+    /// <summary>Supplied acceleration bounds failed validation.</summary>
     InvalidAccelerationBounds,
+    /// <summary>The forward-speed domain ended at or below zero.</summary>
     NonPositiveSpeed,
+    /// <summary>Positive speed could not be established throughout the interval.</summary>
     SpeedPositivityUnresolved,
+    /// <summary>Numerical refinement exhausted its work allowance.</summary>
     NumericalBudgetExceeded,
+    /// <summary>A required intermediate or result is outside the representable range.</summary>
     NumericalRangeExceeded,
+    /// <summary>A required model evaluation failed.</summary>
     EvaluationFailed
 }
 
@@ -116,15 +135,23 @@ public sealed class TrajectoryException : InvalidOperationException
             ? Array.Empty<AccelerationJoinDiagnostic>() : Array.AsReadOnly(continuityFailures.ToArray());
     }
 
+    /// <summary>Classification of the trajectory failure.</summary>
     public TrajectoryFailureCode Code { get; }
+    /// <summary>Independent coordinate in seconds or metres.</summary>
     public ProfileDomain Domain { get; }
+    /// <summary>Beginning of the affected interval in the declared domain.</summary>
     public double StartCoordinate { get; }
+    /// <summary>End of the affected interval in the declared domain.</summary>
     public double EndCoordinate { get; }
+    /// <summary>Work charged against the supplied numerical budget.</summary>
     public int WorkUsed { get; }
+    /// <summary>Zero-based index of the associated region.</summary>
     public int? RegionIndex { get; }
     /// <summary>Squared-speed enclosure in m²/s², when available.</summary>
     public (double Lower, double Upper)? SquaredSpeedEnclosure { get; }
+    /// <summary>Estimated absolute discrepancy in output units. This is not a rigorous enclosure.</summary>
     public TrajectoryErrorEstimate? EstimatedAbsoluteError { get; }
+    /// <summary>Source joins that failed the requested continuity checks.</summary>
     public IReadOnlyList<AccelerationJoinDiagnostic> ContinuityFailures { get; }
 }
 

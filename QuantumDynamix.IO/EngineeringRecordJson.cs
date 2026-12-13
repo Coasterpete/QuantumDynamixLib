@@ -10,12 +10,18 @@ namespace QuantumDynamix.IO;
 /// <summary>Metadata for a versioned accepted-record stream with SI values and a declared world datum.</summary>
 public sealed record EngineeringRunHeader
 {
+    /// <summary>Engineering record format revision.</summary>
     public int SchemaVersion { get; }
+    /// <summary>Identifier linking records from one simulation run.</summary>
     public string RunId { get; }
+    /// <summary>Revision of the engineering inputs.</summary>
     public string ModelRevision { get; }
+    /// <summary>Identifier of the numerical configuration.</summary>
     public string SolverConfigurationId { get; }
+    /// <summary>World reference point in metres.</summary>
     public Vector3d WorldDatumMetres { get; }
 
+    /// <summary>Binds the schema, model, solver and world reference to a run.</summary>
     public EngineeringRunHeader(int schemaVersion, string runId, string modelRevision, string solverConfigurationId,
         Vector3d worldDatumMetres)
     {
@@ -35,6 +41,7 @@ public sealed record EngineeringRunHeader
 /// A truncated final line fails to parse without invalidating earlier complete records.</remarks>
 public static class EngineeringRecordJson
 {
+    /// <summary>Engineering record format revision.</summary>
     public const int SchemaVersion = 1;
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -58,12 +65,15 @@ public static class EngineeringRecordJson
         }
     }
 
+    /// <summary>Serializes the validated run metadata to JSON.</summary>
     public static string WriteHeader(EngineeringRunHeader header) =>
         JsonSerializer.Serialize(header ?? throw new ArgumentNullException(nameof(header)), Options);
 
+    /// <summary>Serializes one accepted interval and its endpoint to JSON.</summary>
     public static string WriteStep(AcceptedStepRecord record) =>
         JsonSerializer.Serialize(record ?? throw new ArgumentNullException(nameof(record)), Options);
 
+    /// <summary>Parses the run header and rejects absent required fields including the datum.</summary>
     public static EngineeringRunHeader ReadHeader(string line) =>
         JsonSerializer.Deserialize<EngineeringRunHeader>(line, Options) ?? throw new JsonException("An engineering run header is required.");
 

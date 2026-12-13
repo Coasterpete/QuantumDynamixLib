@@ -16,9 +16,13 @@ public sealed record TrackFeature(string Id, double Parameter);
 /// <summary>Externally supplied offsets in the banked forward/left/up frame, as functions of heartline metres.</summary>
 public sealed class TrackOffsetProfile
 {
+    /// <summary>Component along the local tangent.</summary>
     public IScalarFunction Forward { get; }
+    /// <summary>Component along the local left axis.</summary>
     public IScalarFunction Left { get; }
+    /// <summary>Component along the local up axis.</summary>
     public IScalarFunction Up { get; }
+    /// <summary>Binds three local displacement functions in metres.</summary>
     public TrackOffsetProfile(IScalarFunction forward, IScalarFunction left, IScalarFunction up)
     {
         ArgumentNullException.ThrowIfNull(forward);
@@ -28,6 +32,7 @@ public sealed class TrackOffsetProfile
         Left = left;
         Up = up;
     }
+    /// <summary>Defines a fixed local offset over the supplied station range.</summary>
     public static TrackOffsetProfile Constant(Vector3d offset, double maximumStation)
     {
         return new(new CustomFunction(0, maximumStation, (_, _) => new(offset.X)),
@@ -42,7 +47,9 @@ public sealed class TrackOffsetProfile
 public readonly record struct HeartlineTrackSample(double HeartlineStation, double Parameter, Vector3d HeartlinePosition,
     CurveFrame BankedFrame, Vector3d SpinePosition, Vector3d SpineStationDerivative, Vector3d SpineStationSecondDerivative)
 {
+    /// <summary>Spine length increment per metre of heartline.</summary>
     public double SpineSpeedPerHeartlineMetre => SpineStationDerivative.Length;
+    /// <summary>Spine tangent change per metre of spine.</summary>
     public double SpineCurvature
     {
         get
@@ -59,13 +66,20 @@ public readonly record struct HeartlineTrackSample(double HeartlineStation, doub
 /// <summary>Authored heartline and mathematical offsets. No gauge, rails, vehicle guidance, or physical motion is inferred.</summary>
 public sealed class HeartlineTrack
 {
+    /// <summary>Reference curve used for stationing.</summary>
     public SplineCurve3d Heartline { get; }
+    /// <summary>Map between curve parameter and cumulative heartline metres.</summary>
     public ArcLengthMap HeartlineStations { get; }
+    /// <summary>Transported reference frames before banking.</summary>
     public RotationMinimizingFrames Frames { get; }
+    /// <summary>Authored roll profile in radians.</summary>
     public IScalarFunction Banking { get; }
+    /// <summary>Local displacement profiles in metres.</summary>
     public TrackOffsetProfile Offsets { get; }
+    /// <summary>Named references on the track.</summary>
     public IReadOnlyList<TrackFeature> Features { get; }
 
+    /// <summary>Builds station and frame maps for a curve with authored offsets and optional bank.</summary>
     public HeartlineTrack(SplineCurve3d heartline, Vector3d initialUp, TrackOffsetProfile offsets,
         IScalarFunction? banking = null, IEnumerable<TrackFeature>? features = null,
         QuadratureSettings? lengthSettings = null, double frameAngularTolerance = 1e-8)
@@ -102,9 +116,11 @@ public sealed class HeartlineTrack
         return new(heartline, settings);
     }
 
+    /// <summary>Maps named references onto this distance axis.</summary>
     public FeatureStations ResolveFeatures() => new(Features.Select(f =>
         new KeyValuePair<string, double>(f.Id, HeartlineStations.StationAt(f.Parameter))));
 
+    /// <summary>Samples the track at a heartline station in metres using the requested side.</summary>
     public HeartlineTrackSample Evaluate(double heartlineStation, EvaluationSide side = EvaluationSide.Automatic)
     {
         TrackOffsetSample sample = TrackOffsetGeometry.Evaluate(this, null, heartlineStation, side);

@@ -14,13 +14,20 @@ public readonly record struct RailSample
     private readonly ScalarJet roll;
     private readonly Vector3d referenceAngularRate;
     private readonly RailValidationSettings settings;
+    /// <summary>Identifier of the bound rail.</summary>
     public string RailId { get; }
+    /// <summary>Distance along the reference heartline in metres.</summary>
     public double HeartlineStation { get; }
+    /// <summary>Independent spline parameter, distinct from station.</summary>
     public double Parameter { get; }
+    /// <summary>Rail point and derivatives with respect to heartline metres.</summary>
     public CurveJet3d Centerline { get; }
+    /// <summary>Rolled reference axes at the heartline station.</summary>
     public CurveFrame BankedReferenceFrame { get; }
     internal Vector3d ReferenceDisplacement { get; }
+    /// <summary>Point in the coordinate frame of the geometry.</summary>
     public Vector3d Position => Centerline.Position;
+    /// <summary>Highest available derivative order, with zero denoting the value.</summary>
     public int DerivativeOrder => Centerline.DerivativeOrder;
 
     internal RailSample(string id, double station, TrackOffsetSample sample, ScalarJet roll, RailValidationSettings settings)
@@ -36,11 +43,13 @@ public readonly record struct RailSample
         this.settings = settings;
     }
 
+    /// <summary>Differential rail distance per metre of heartline.</summary>
     public double SpeedPerHeartlineMetre
     {
         get { RequireOrder(1); return Centerline.FirstDerivative.Length; }
     }
 
+    /// <summary>Unit vector along increasing station.</summary>
     public Vector3d Tangent
     {
         get
@@ -52,6 +61,7 @@ public readonly record struct RailSample
         }
     }
 
+    /// <summary>Tangent derivative per metre of rail in world axes.</summary>
     public Vector3d CurvatureVector
     {
         get
@@ -63,8 +73,10 @@ public readonly record struct RailSample
         }
     }
 
+    /// <summary>Magnitude of the tangent derivative per unit arc length.</summary>
     public double Curvature => CurvatureVector.Length;
 
+    /// <summary>Local section axes at the rail origin after section roll.</summary>
     public CurveFrame SectionFrame
     {
         get
@@ -102,6 +114,7 @@ public readonly record struct RailSample
         }
     }
 
+    /// <summary>Maps section coordinates in metres to a world point.</summary>
     public Vector3d TransformSectionPoint(Vector3d local)
     {
         if (local.X != 0) { throw new ArgumentException("A cross-section point must lie in X=0.", nameof(local)); }
@@ -131,5 +144,6 @@ public readonly record struct RailSample
 /// <summary>Partials of X(s,v)=r(s)+Q(s)c(v). The area vector has no inferred material-side orientation.</summary>
 public readonly record struct RailSurfaceSample(Vector3d Position, Vector3d HeartlineStationDerivative, Vector3d ProfileDerivative)
 {
+    /// <summary>Oriented surface derivative cross product before normalization.</summary>
     public Vector3d AreaVector => Vector3d.Cross(HeartlineStationDerivative, ProfileDerivative);
 }

@@ -13,22 +13,34 @@ public readonly record struct FvdPreviewCoverage(FvdPreviewWindow Window, bool L
 /// <summary>Termination of a windowed reconstruction.</summary>
 public enum FvdPreviewStatus
 {
+    /// <summary>Requested window reconstruction completed.</summary>
     Complete,
+    /// <summary>Work stopped at the request limit.</summary>
     BudgetExhausted,
+    /// <summary>Cooperative cancellation stopped the operation.</summary>
     Cancelled,
+    /// <summary>A newer submission displaced this request.</summary>
     Superseded,
+    /// <summary>Inputs failed domain or consistency checks.</summary>
     InvalidInput,
+    /// <summary>A numerical check failed. No successful result can be inferred.</summary>
     NumericalFailure
 }
 
 /// <summary>Outcome of evaluating an accepted preview.</summary>
 public enum FvdPreviewQueryStatus
 {
+    /// <summary>The requested sample was evaluated within accepted coverage.</summary>
     Sampled,
+    /// <summary>No accepted interval is available.</summary>
     NoCoverage,
+    /// <summary>The requested station lies outside the accepted window.</summary>
     OutsideCoverage,
+    /// <summary>The requested one-sided value is outside the supported interval.</summary>
     SideUnavailable,
+    /// <summary>Inputs failed domain or consistency checks.</summary>
     InvalidInput,
+    /// <summary>A numerical check failed. No successful result can be inferred.</summary>
     NumericalFailure
 }
 
@@ -52,11 +64,17 @@ public sealed class FvdPreviewRequest
             workLimit, callbacksAreImmutable);
     }
 
+    /// <summary>Caller revision identifying the input snapshot.</summary>
     public long Revision => Submission.Revision;
+    /// <summary>Source reconstruction model for this request.</summary>
     public HeartlineReconstructionRequest Reconstruction => Submission.Reconstruction;
+    /// <summary>Numerical settings used for the calculation.</summary>
     public HeartlineReconstructionSettings Settings => Submission.Settings;
+    /// <summary>Requested local heartline interval in metres.</summary>
     public FvdPreviewWindow Window => new(Submission.Interval.Start, Submission.Interval.End);
+    /// <summary>Maximum work allowed for the operation.</summary>
     public int WorkLimit => Submission.WorkLimit;
+    /// <summary>Caller guarantee of stable callback behavior for reuse.</summary>
     public bool CallbacksAreImmutable => Submission.FrozenCallbacks;
 }
 
@@ -67,8 +85,11 @@ public sealed class FvdPreviewResult
 
     internal FvdPreviewResult(HeartlinePreviewResult result) => this.result = result;
 
+    /// <summary>Caller revision identifying the input snapshot.</summary>
     public long Revision => result.Revision;
+    /// <summary>Original requested interval in local heartline metres.</summary>
     public FvdPreviewWindow RequestedWindow => new(result.Requested.Start, result.Requested.End);
+    /// <summary>Outcome of the operation. Check before consuming optional results.</summary>
     public FvdPreviewStatus Status => result.Stop switch
     {
         PreviewStop.Complete => FvdPreviewStatus.Complete,
@@ -78,13 +99,17 @@ public sealed class FvdPreviewResult
         PreviewStop.InvalidInput => FvdPreviewStatus.InvalidInput,
         _ => FvdPreviewStatus.NumericalFailure
     };
+    /// <summary>Work charged against the supplied numerical budget.</summary>
     public int WorkUsed => result.WorkUsed;
     /// <summary>Local station through which the reconstruction reused accepted history, in metres.</summary>
     public double ReusedThroughMetres => result.ReusedThrough;
+    /// <summary>Accepted interval and available endpoint sides, when resolved.</summary>
     public FvdPreviewCoverage? Coverage => result.Coverage is PreviewCoverage coverage
         ? new(new(coverage.Interval.Start, coverage.Interval.End), coverage.LeftAtStart, coverage.RightAtEnd)
         : null;
+    /// <summary>Failure classification or detail for the attempted operation.</summary>
     public HeartlineFailure? Failure => result.Failure;
+    /// <summary>Numerical evidence for the returned result and any unresolved checks.</summary>
     public HeartlineReconstructionDiagnostics? Diagnostics => result.Diagnostics;
 
     /// <summary>Samples accepted reconstruction using the requested sided limit and the sample-query work limit.</summary>

@@ -6,18 +6,25 @@ using QuantumDynamix.Math.Functions;
 
 namespace QuantumDynamix.Splines.Curves;
 
+/// <summary>A point and available derivatives through third order with respect to curve parameter.</summary>
 public readonly record struct CurveJet3d
 {
     private readonly Vector3d first;
     private readonly Vector3d second;
     private readonly Vector3d third;
+    /// <summary>Point in the coordinate frame of the geometry.</summary>
     public Vector3d Position { get; }
+    /// <summary>Highest available derivative order, with zero denoting the value.</summary>
     public int DerivativeOrder { get; }
+    /// <summary>First derivative with respect to the independent variable, if available.</summary>
     public Vector3d FirstDerivative => Derivative(1);
+    /// <summary>Second derivative with respect to the independent variable, if available.</summary>
     public Vector3d SecondDerivative => Derivative(2);
+    /// <summary>Third derivative with respect to the independent variable, if available.</summary>
     public Vector3d ThirdDerivative => Derivative(3);
     internal CurveJet3d(Vector3d position, Vector3d first, Vector3d second, Vector3d third, int order)
     { Position = position; this.first = first; this.second = second; this.third = third; DerivativeOrder = order; }
+    /// <summary>Returns the requested derivative, or the value at order zero. An unavailable order fails.</summary>
     public Vector3d Derivative(int order)
     {
         if (order is < 0 or > 3) { throw new ArgumentOutOfRangeException(nameof(order)); }
@@ -32,11 +39,16 @@ public sealed class SplineCurve3d
     private readonly Vector3d[] controls;
     private readonly bool useReducedTangentJet;
     private readonly bool constant;
+    /// <summary>Knot, degree and weight data shared by all evaluations.</summary>
     public SplineDefinition Definition { get; }
+    /// <summary>Ordered control polygon of the curve.</summary>
     public IReadOnlyList<Vector3d> ControlPoints { get; }
+    /// <summary>Lower endpoint of the independent variable.</summary>
     public double Minimum => Definition.Minimum;
+    /// <summary>Upper endpoint of the independent variable.</summary>
     public double Maximum => Definition.Maximum;
 
+    /// <summary>Copies one control point per coefficient of the supplied basis.</summary>
     public SplineCurve3d(SplineDefinition definition, IEnumerable<Vector3d> controlPoints)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -62,6 +74,7 @@ public sealed class SplineCurve3d
         }
     }
 
+    /// <summary>Constructs an endpoint-clamped spline with the supplied degree.</summary>
     public static SplineCurve3d Clamped(IEnumerable<Vector3d> controls, int degree = 5, IEnumerable<double>? weights = null)
     {
         ArgumentNullException.ThrowIfNull(controls);
@@ -69,6 +82,7 @@ public sealed class SplineCurve3d
         return new(SplineDefinition.Clamped(points.Length, degree, weights), points);
     }
 
+    /// <summary>Constructs a repeating spline with periodic boundary treatment.</summary>
     public static SplineCurve3d Periodic(IEnumerable<Vector3d> controls, int degree = 5, IEnumerable<double>? weights = null)
     {
         ArgumentNullException.ThrowIfNull(controls);
@@ -79,6 +93,7 @@ public sealed class SplineCurve3d
             points.Concat(points.Take(degree)));
     }
 
+    /// <summary>Evaluates position and available derivatives through third order with the selected knot side.</summary>
     public CurveJet3d Evaluate(double parameter, EvaluationSide side = EvaluationSide.Automatic) =>
         Evaluate(parameter, side, 3);
 
@@ -164,12 +179,18 @@ public sealed class ScalarSpline : IScalarFunction
 {
     private readonly double[] coefficients;
     private readonly bool constant;
+    /// <summary>Knot, degree and weight data shared by all evaluations.</summary>
     public SplineDefinition Definition { get; }
+    /// <summary>Scalar control values in basis order.</summary>
     public IReadOnlyList<double> Coefficients { get; }
+    /// <summary>Lower endpoint of the independent variable.</summary>
     public double Minimum => Definition.Minimum;
+    /// <summary>Upper endpoint of the independent variable.</summary>
     public double Maximum => Definition.Maximum;
+    /// <summary>Ordered coordinates where the active piece or derivative continuity may change.</summary>
     public IReadOnlyList<double> Breakpoints => Definition.Breakpoints;
 
+    /// <summary>Binds scalar coefficients in control order to the spline basis.</summary>
     public ScalarSpline(SplineDefinition definition, IEnumerable<double> coefficients)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -195,6 +216,7 @@ public sealed class ScalarSpline : IScalarFunction
         }
     }
 
+    /// <summary>Constructs an endpoint-clamped spline with the supplied degree.</summary>
     public static ScalarSpline Clamped(IEnumerable<double> coefficients, int degree = 3, IEnumerable<double>? weights = null)
     {
         ArgumentNullException.ThrowIfNull(coefficients);
@@ -202,6 +224,7 @@ public sealed class ScalarSpline : IScalarFunction
         return new(SplineDefinition.Clamped(values.Length, degree, weights), values);
     }
 
+    /// <summary>Constructs a repeating spline with periodic boundary treatment.</summary>
     public static ScalarSpline Periodic(IEnumerable<double> coefficients, int degree = 3, IEnumerable<double>? weights = null)
     {
         ArgumentNullException.ThrowIfNull(coefficients);
@@ -211,6 +234,7 @@ public sealed class ScalarSpline : IScalarFunction
         return new(SplineDefinition.UniformPeriodic(values.Length, degree, supplied.Concat(supplied.Take(degree))), values.Concat(values.Take(degree)));
     }
 
+    /// <summary>Evaluates the value and available derivatives at the requested coordinate and side.</summary>
     public ScalarJet Evaluate(double parameter, EvaluationSide side = EvaluationSide.Automatic)
     {
         Check.Argument(parameter, Minimum, Maximum, side);

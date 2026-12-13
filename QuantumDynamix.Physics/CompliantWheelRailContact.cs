@@ -10,9 +10,12 @@ namespace QuantumDynamix.Physics;
 /// The first formulation permits one bound patch per wheel and stationary rigid rails.</summary>
 public sealed class CompliantWheelRailContactModel
 {
+    /// <summary>Wheel and stationary rail bindings for the normal laws.</summary>
     public WheelRailContactSystem Geometry { get; }
+    /// <summary>Supplied normal force laws for the contact bindings.</summary>
     public ReadOnlyDictionary<WheelRailPair, PowerLawNormalContact> Laws { get; }
 
+    /// <summary>Associates physical normal laws with wheel and rail bindings.</summary>
     public CompliantWheelRailContactModel(WheelRailContactSystem geometry,
         IEnumerable<KeyValuePair<WheelRailPair, PowerLawNormalContact>> laws)
     {
@@ -37,11 +40,16 @@ public sealed class CompliantWheelRailContactModel
 public readonly record struct WheelRailContactForce(WheelRailContactSample Geometry,
     NormalContactResponse Response, Vector3d WorldForce, Vector3d WorldTorque);
 
+/// <summary>Instantaneous contact loads and energy under the declared laws.</summary>
 public sealed class CompliantContactEvaluation
 {
+    /// <summary>Results for the evaluated contacts in binding order.</summary>
     public ReadOnlyCollection<WheelRailContactForce> Contacts { get; }
+    /// <summary>Per-body contact force and torque in N and NÂ·m.</summary>
     public ReadOnlyCollection<RigidBodyLoads> BodyLoads { get; }
+    /// <summary>Stored recoverable energy in joules.</summary>
     public double ElasticEnergy { get; }
+    /// <summary>Mechanical power lost to dissipation in watts.</summary>
     public double DissipationPower { get; }
 
     internal CompliantContactEvaluation(WheelRailContactForce[] contacts, RigidBodyLoads[] loads)
@@ -59,6 +67,7 @@ public sealed class CompliantContactEvaluation
 /// no rigid nonpenetration projection, contact impulse, friction, or mounting motion is imposed.</summary>
 public static class CompliantWheelRailContact
 {
+    /// <summary>Evaluates the declared normal laws at the supplied state without advancing time.</summary>
     public static CompliantContactEvaluation Evaluate(CompliantWheelRailContactModel model, MultibodyState state,
         ContactGeometrySettings? settings = null)
     {

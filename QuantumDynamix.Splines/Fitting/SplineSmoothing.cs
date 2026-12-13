@@ -13,18 +13,28 @@ namespace QuantumDynamix.Splines.Fitting;
 /// original arc-length coordinate. Scalar roughness uses the original scalar argument. No knots or weights change.</summary>
 public sealed class SmoothingSettings
 {
+    /// <summary>Relative penalty on roughness.</summary>
     public double Strength { get; }
     /// <summary>Null selects order two for scalar profiles and order three for spatial geometry.</summary>
     public int? RoughnessOrder { get; }
+    /// <summary>Lower parameter limit of the smoothing region.</summary>
     public double? RegionMinimum { get; }
+    /// <summary>Upper parameter limit of the smoothing region.</summary>
     public double? RegionMaximum { get; }
+    /// <summary>Whether to constrain the original boundary data.</summary>
     public bool LockBoundaries { get; }
+    /// <summary>Highest derivative to preserve at locked boundaries.</summary>
     public int BoundaryDerivativeOrder { get; }
+    /// <summary>Integration subdivisions used to estimate roughness.</summary>
     public int QuadratureSubdivisions { get; }
+    /// <summary>Reference magnitude for scaling the fitted values.</summary>
     public double ValueScale { get; }
+    /// <summary>Allowed relative discrepancy of hard constraints.</summary>
     public double ConstraintTolerance { get; }
+    /// <summary>Weight applied to the roughness penalty.</summary>
     public Func<double, double>? RoughnessWeight { get; }
 
+    /// <summary>Sets the roughness penalty and boundary preservation requirements.</summary>
     public SmoothingSettings(double strength = 0, int? roughnessOrder = null, double? regionMinimum = null, double? regionMaximum = null,
         bool lockBoundaries = true, int boundaryDerivativeOrder = 3, int quadratureSubdivisions = 2,
         double valueScale = 1, double constraintTolerance = 1e-9, Func<double, double>? roughnessWeight = null)
@@ -48,20 +58,44 @@ public sealed class SmoothingSettings
     }
 }
 
+/// <summary>Original and candidate scalar jets at a common argument.</summary>
+/// <param name="Argument">Independent coordinate of the comparison.</param>
+/// <param name="Original">Input before smoothing.</param>
+/// <param name="Candidate">Smoothed result when available.</param>
 public readonly record struct ScalarComparisonSample(double Argument, ScalarJet Original, ScalarJet Candidate)
 {
+    /// <summary>Difference between candidate and original values.</summary>
     public double Difference => Candidate.Value - Original.Value;
 }
+/// <summary>Original and candidate points and available curvature at a common parameter.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="Original">Input before smoothing.</param>
+/// <param name="Candidate">Smoothed result when available.</param>
+/// <param name="OriginalCurvature">Original curvature in inverse length units when defined.</param>
+/// <param name="CandidateCurvature">Smoothed curvature in inverse length units when defined.</param>
 public readonly record struct CurveComparisonSample(double Parameter, Vector3d Original, Vector3d Candidate,
     double? OriginalCurvature, double? CandidateCurvature)
 {
+    /// <summary>Change in point position in the curve units.</summary>
     public double Displacement => (Candidate - Original).Length;
 }
 /// <summary>Roughness and deviations are quadrature/sample estimates, not continuum bounds.</summary>
 public readonly record struct SmoothingMetrics(double OriginalRoughness, double CandidateRoughness,
     double MaximumSampleDeviation, int FrozenControlCount, int QuadratureSampleCount);
+/// <summary>Scalar smoothing outcome with sampled comparison evidence.</summary>
+/// <param name="Original">Input before smoothing.</param>
+/// <param name="Candidate">Smoothed result when available.</param>
+/// <param name="Diagnostics">Numerical evidence for the returned result and any unresolved checks.</param>
+/// <param name="Metrics">Residual and roughness measures for the candidate.</param>
+/// <param name="Comparison">Sampled comparison with the original. Values between samples are not certified.</param>
 public sealed record ScalarSmoothingResult(ScalarSpline Original, ScalarSpline? Candidate, FitDiagnostics Diagnostics,
     SmoothingMetrics Metrics, IReadOnlyList<ScalarComparisonSample> Comparison);
+/// <summary>Spatial smoothing outcome with sampled comparison evidence.</summary>
+/// <param name="Original">Input before smoothing.</param>
+/// <param name="Candidate">Smoothed result when available.</param>
+/// <param name="Diagnostics">Numerical evidence for the returned result and any unresolved checks.</param>
+/// <param name="Metrics">Residual and roughness measures for the candidate.</param>
+/// <param name="Comparison">Sampled comparison with the original. Values between samples are not certified.</param>
 public sealed record CurveSmoothingResult(SplineCurve3d Original, SplineCurve3d? Candidate, FitDiagnostics Diagnostics,
     SmoothingMetrics Metrics, IReadOnlyList<CurveComparisonSample> Comparison);
 
@@ -69,6 +103,7 @@ public sealed record CurveSmoothingResult(SplineCurve3d Original, SplineCurve3d?
 /// Curvature is reported for comparison; nonlinear curvature and physical-force optimization are not performed.</summary>
 public static class SplineSmoothing
 {
+    /// <summary>Applies the specified penalties and constraints to a scalar spline.</summary>
     public static ScalarSmoothingResult SmoothScalar(ScalarSpline original, SmoothingSettings? settings = null,
         IEnumerable<int>? lockedControlPoints = null, IEnumerable<ScalarFitConstraint>? constraints = null)
     {
@@ -100,6 +135,7 @@ public static class SplineSmoothing
         return new(original, candidate, fitted.Diagnostics, metrics, Array.AsReadOnly(comparison));
     }
 
+    /// <summary>Applies the specified penalties and constraints to a spatial spline.</summary>
     public static CurveSmoothingResult SmoothCurve(SplineCurve3d original, SmoothingSettings? settings = null,
         IEnumerable<int>? lockedControlPoints = null, IEnumerable<CurveFitConstraint>? constraints = null)
     {
