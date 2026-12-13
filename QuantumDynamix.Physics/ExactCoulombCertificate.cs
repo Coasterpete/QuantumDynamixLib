@@ -510,6 +510,7 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
         private readonly Rational[][] bilateralResponse;
         private readonly Rational[][] bilateralFactor;
         private readonly int[][] rowIndices;
+        private readonly int[][] lower, upper, responseIndices;
         private readonly Dictionary<int, Rational[]> responses = new();
 
         internal FrozenRows(ExactCoulombCertificate proof, MultibodySystem system, double[] free,
@@ -539,10 +540,18 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
                 { bilateralFactor[i][j] = bilateralFactor[j][i] = At(eliminationOrder[i], bilateralResponse[j]); }
             }
             if (!proof.Factor(bilateralFactor)) { throw new CertificateWorkException("The exact frozen bilateral rows could not be eliminated."); }
-            Rational[] impulse = proof.Solve(bilateralFactor, eliminationOrder
+            // Store the exact sparsity pattern once. Charge each visited coefficient,
+            // including diagonal divisions, rather than traversing the dense zero fill.
+            proof.Charge(2L * Equalities * Equalities + (long)Equalities * Free.Length);
+            static int[] Nonzero(Rational[] row, int start, int count) =>
+                Enumerable.Range(start, count).Where(j => !row[j].IsZero).ToArray();
+            lower = bilateralFactor.Select((row, i) => Nonzero(row, 0, i)).ToArray();
+            upper = bilateralFactor.Select((row, i) => Nonzero(row, i + 1, Equalities - i - 1)).ToArray();
+            responseIndices = bilateralResponse.Select(row => Nonzero(row, 0, row.Length)).ToArray();
+            Rational[] impulse = SolveBilateral(eliminationOrder
                 .Select(i => Target[i] - At(i, Free)).ToArray());
             BilateralVelocity = (Rational[])Free.Clone();
-            for (int i = 0; i < Equalities; i++) { proof.Add(BilateralVelocity, bilateralResponse[i], impulse[i]); }
+            for (int i = 0; i < Equalities; i++) { ApplyColumn(BilateralVelocity, i, impulse[i]); }
         }
 
         internal int Equalities { get; }
@@ -587,13 +596,36 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
             return rowIndices[a].All(j => (Rows[a][j] - Rows[b][j]).IsZero);
         }
 
+        private Rational[] SolveBilateral(Rational[] rhs)
+        {
+            for (int i = 0; i < Equalities; i++)
+            {
+                proof.Charge(lower[i].Length);
+                foreach (int j in lower[i]) { rhs[i] -= bilateralFactor[i][j] * rhs[j]; }
+            }
+            for (int i = Equalities - 1; i >= 0; i--)
+            {
+                proof.Charge(1 + upper[i].Length);
+                foreach (int j in upper[i]) { rhs[i] -= bilateralFactor[i][j] * rhs[j]; }
+                rhs[i] /= bilateralFactor[i][i];
+            }
+            return rhs;
+        }
+
+        private void ApplyColumn(Rational[] result, int i, Rational scale)
+        {
+            if (scale.IsZero) { return; }
+            proof.Charge(responseIndices[i].Length);
+            foreach (int j in responseIndices[i]) { result[j] += bilateralResponse[i][j] * scale; }
+        }
+
         internal Rational[] ReducedResponse(int row)
         {
             if (responses.TryGetValue(row, out var value)) { return value; }
             Rational[] result = proof.ApplyInverse(Rows[row], InverseInertias, InverseMasses);
-            Rational[] coefficients = proof.Solve(bilateralFactor, bilateralResponse
+            Rational[] coefficients = SolveBilateral(bilateralResponse
                 .Select(response => At(row, response)).ToArray());
-            for (int i = 0; i < coefficients.Length; i++) { proof.Add(result, bilateralResponse[i], -coefficients[i]); }
+            for (int i = 0; i < coefficients.Length; i++) { ApplyColumn(result, i, -coefficients[i]); }
             responses.Add(row, result);
             return result;
         }
@@ -602,9 +634,9 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
         {
             proof.Charge(seed.Length);
             Rational[] velocity = seed.Select(Rational.FromDouble).ToArray();
-            Rational[] correction = proof.Solve(bilateralFactor, eliminationOrder
+            Rational[] correction = SolveBilateral(eliminationOrder
                 .Select(i => Target[i] - At(i, velocity)).ToArray());
-            for (int i = 0; i < correction.Length; i++) { proof.Add(velocity, bilateralResponse[i], correction[i]); }
+            for (int i = 0; i < correction.Length; i++) { ApplyColumn(velocity, i, correction[i]); }
             return velocity;
         }
 
@@ -618,19 +650,23 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
             proof.Charge(9L * Equalities);
             var rhs = Enumerable.Range(0, 3)
                 .Select(j => bilateralResponse.Select(response => response[first + j]).ToArray()).ToArray();
-            Rational largest = default;
-            for (int i = 0; i < 3; i++)
+            // For A = L D L^T, R^T A^-1 R = (L^-1 R)^T D^-1 (L^-1 R).
+            // Form only the symmetric 3x3 block, without three backward solves.
+            for (int k = 0; k < Equalities; k++)
             {
-                Rational[] coefficients = proof.Solve(bilateralFactor, (Rational[])rhs[i].Clone());
-                Rational rowSum = default;
-                for (int j = 0; j < 3; j++)
+                proof.Charge(3L * lower[k].Length + 9);
+                for (int i = 0; i < 3; i++)
                 {
-                    Rational value = block[i][j];
-                    for (int k = 0; k < Equalities; k++) { value -= rhs[j][k] * coefficients[k]; }
-                    rowSum += value.Abs();
+                    foreach (int j in lower[k]) { rhs[i][k] -= bilateralFactor[k][j] * rhs[i][j]; }
+                    if (rhs[i][k].IsZero) { continue; }
+                    Rational scaled = rhs[i][k] / bilateralFactor[k][k];
+                    for (int j = 0; j <= i; j++)
+                    { block[j][i] = block[i][j] -= scaled * rhs[j][k]; }
                 }
-                largest = Rational.Max(largest, rowSum);
             }
+            Rational largest = default;
+            foreach (var row in block)
+            { largest = Rational.Max(largest, row[0].Abs() + row[1].Abs() + row[2].Abs()); }
             return largest.SqrtUpper();
         }
     }

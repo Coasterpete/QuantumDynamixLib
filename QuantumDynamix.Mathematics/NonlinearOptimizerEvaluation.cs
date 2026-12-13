@@ -13,7 +13,9 @@ public static partial class NonlinearOptimizer
         internal int Iterations { get; set; }
         private int evaluations;
         private double[]? objectiveBuffer, equalityBuffer, inequalityBuffer;
-        private double[,]? emptyConstraintJacobian;
+        // SolveLocal consumes a Jacobian before requesting its successor.
+        // Each solve owns this scratch, including across multiple starting points.
+        private Jacobians? workspace;
 
         internal NonlinearOptimizationResult Report(NonlinearOptimizationStatus status, Point? point) =>
             new(status, point?.Variables, point != null && IsFeasible(point), point?.Objective ?? double.PositiveInfinity,
@@ -83,9 +85,9 @@ public static partial class NonlinearOptimizer
         internal Jacobians? Jacobian(Point point)
         {
             int n = point.Variables.Length;
-            var objective = new double[Problem.ResidualCount, n];
-            var equalities = ConstraintJacobian(Problem.EqualityCount, n);
-            var inequalities = ConstraintJacobian(Problem.InequalityCount, n);
+            workspace ??= new(new double[Problem.ResidualCount, n], new double[Problem.EqualityCount, n],
+                new double[Problem.InequalityCount, n]);
+            var (objective, equalities, inequalities) = workspace;
             if (Problem.Differentiate != null)
             {
                 Charge(false);
@@ -108,10 +110,14 @@ public static partial class NonlinearOptimizer
                     CopyScaledJacobian(objectiveFlat, objective);
                     CopyScaledJacobian(equalityFlat, equalities);
                     CopyScaledJacobian(inequalityFlat, inequalities);
-                    return new(objective, equalities, inequalities);
+                    return workspace;
                 }
             }
 
+            // A previous analytical callback may have populated fixed columns.
+            Array.Clear(objective);
+            Array.Clear(equalities);
+            Array.Clear(inequalities);
             for (int column = 0; column < n; column++)
             {
                 OptimizationVariable variable = Problem.Variables[column];
@@ -134,7 +140,7 @@ public static partial class NonlinearOptimizer
                 FillDifference(equalities, column, point.Equalities, lower?.Equalities, upper?.Equalities, lowerStep, upperStep);
                 FillDifference(inequalities, column, point.Inequalities, lower?.Inequalities, upper?.Inequalities, lowerStep, upperStep);
             }
-            return new(objective, equalities, inequalities);
+            return workspace;
         }
 
         private void Charge(bool verify)
@@ -151,9 +157,6 @@ public static partial class NonlinearOptimizer
             perturbed[column] = value;
             return Evaluate(perturbed);
         }
-
-        private double[,] ConstraintJacobian(int rows, int columns) => rows == 0
-            ? (emptyConstraintJacobian ??= new double[0, columns]) : new double[rows, columns];
 
         private void CopyScaledJacobian(ReadOnlySpan<double> source, double[,] result)
         {

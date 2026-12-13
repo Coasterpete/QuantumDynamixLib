@@ -104,8 +104,10 @@ public sealed class WheelRailContactSystem
     public ReadOnlyCollection<WheelDefinition> Wheels { get; }
     public ReadOnlyCollection<RailContactPatch> Patches { get; }
     public ReadOnlyCollection<WheelRailPair> Pairs { get; }
-    internal WheelDefinition Wheel(string id) => Wheels.First(w => w.Id == id);
-    internal RailContactPatch Patch(string id) => Patches.First(p => p.Id == id);
+    private readonly Dictionary<string, WheelDefinition> wheelIndex;
+    internal WheelDefinition Wheel(string id) => wheelIndex[id];
+    private readonly Dictionary<string, RailContactPatch> patchIndex;
+    internal RailContactPatch Patch(string id) => patchIndex[id];
 
     public WheelRailContactSystem(MultibodySystem dynamics, RailGeometry rails,
         IEnumerable<WheelDefinition> wheels, IEnumerable<RailContactPatch> patches, IEnumerable<WheelRailPair> pairs)
@@ -138,8 +140,10 @@ public sealed class WheelRailContactSystem
                 || boundary.Definition.Breakpoints.Any(v => v > patch.ProfileMinimum && v < patch.ProfileMaximum))
             { throw new ArgumentException("Initial contact patches must not cross known station/profile breakpoints.", nameof(patches)); }
         }
-        if (pairArray.Any(p => p is null || !wheelArray.Any(w => w.Id == p.WheelId)
-            || !patchArray.Any(s => s.Id == p.PatchId)) || pairArray.Distinct().Count() != pairArray.Length)
+        wheelIndex = wheelArray.ToDictionary(w => w.Id, StringComparer.Ordinal);
+        patchIndex = patchArray.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        if (pairArray.Any(p => p is null || p.WheelId is null || p.PatchId is null
+            || !wheelIndex.ContainsKey(p.WheelId) || !patchIndex.ContainsKey(p.PatchId)) || pairArray.Distinct().Count() != pairArray.Length)
         { throw new ArgumentException("Pairs must be unique and reference existing wheels and patches.", nameof(pairs)); }
         Dynamics = dynamics;
         Rails = rails;
