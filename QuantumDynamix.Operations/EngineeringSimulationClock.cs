@@ -49,8 +49,9 @@ public sealed class EngineeringSimulationClock<TState>
         if (!double.IsFinite(checkpoint.NominalStepSeconds) || checkpoint.NominalStepSeconds <= 0
             || checkpoint.NextNominalTick <= 0 || checkpoint.NextSequence < 0
             || checkpoint.AcceptedTimeSeconds < checkpoint.EpochSeconds || !(boundary > checkpoint.AcceptedTimeSeconds)
-            || !double.IsFinite(boundary))
-        { throw new ArgumentException("The checkpoint must have a representable next boundary and a positive nominal step.", nameof(checkpoint)); }
+            || !double.IsFinite(boundary)
+            || Boundary(checkpoint, checkpoint.NextNominalTick - 1) > checkpoint.AcceptedTimeSeconds)
+        { throw new ArgumentException("The accepted time must lie within its nominal tick interval.", nameof(checkpoint)); }
         ArgumentOutOfRangeException.ThrowIfNegative(recordingCapacity);
         this.checkpoint = checkpoint;
         this.recordingCapacity = recordingCapacity;
@@ -133,8 +134,15 @@ public sealed class EngineeringSimulationClock<TState>
                 if (time == nominal && before.NextNominalTick == long.MaxValue)
                 { return Stop(EngineeringAdvanceStatus.Unresolved, "Nominal tick index exceeds integer range."); }
 
-                before = before with { AcceptedTimeSeconds = time, NextSequence = before.NextSequence + 1,
+                var next = before with { AcceptedTimeSeconds = time, NextSequence = before.NextSequence + 1,
                     NextNominalTick = before.NextNominalTick + (time == nominal ? 1 : 0), State = trial.State };
+                if (time == nominal)
+                {
+                    double successor = NominalBoundary(next);
+                    if (!(successor > time) || !double.IsFinite(successor))
+                    { return Stop(EngineeringAdvanceStatus.Unresolved, "The next checkpoint boundary is unrepresentable."); }
+                }
+                before = next;
                 lock (gate)
                 {
                     recording?.Enqueue(accepted);
@@ -151,5 +159,8 @@ public sealed class EngineeringSimulationClock<TState>
     }
 
     private static double NominalBoundary(EngineeringClockCheckpoint<TState> at) =>
-        System.Math.FusedMultiplyAdd(at.NextNominalTick, at.NominalStepSeconds, at.EpochSeconds);
+        Boundary(at, at.NextNominalTick);
+
+    private static double Boundary(EngineeringClockCheckpoint<TState> at, long tick) =>
+        System.Math.FusedMultiplyAdd(tick, at.NominalStepSeconds, at.EpochSeconds);
 }

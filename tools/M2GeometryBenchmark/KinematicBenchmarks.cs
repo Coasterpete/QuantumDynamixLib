@@ -22,14 +22,17 @@ internal static class KinematicBenchmarks
             double angle = HingeAngle(i);
             targets[i] = [new(new(3, 0, 0.2), parent.Position + new Vector3d(2 * Math.Cos(angle), 2 * Math.Sin(angle), 0))];
         }
-        // The existing bounded optimizer conservatively leaves some inputs unresolved.
-        // Keep those inputs and verify that repeated runs resolve the same cases.
+        // Retain every input, including historical refusals, for matched DLL comparisons.
         var hingeStatuses = new ArticulatedPlacementStatus[Samples];
         int hingeRuns = 0;
-        measure("hinge-fit-384", Samples, Fit);
+        double maxAcceptedMetres = 0;
+        measure("hinge-fit-384", Samples, () => Fit(false));
         Console.WriteLine($"# hinge complete={hingeStatuses.Count(status => status == ArticulatedPlacementStatus.Complete)}, " +
             $"unresolved={hingeStatuses.Count(status => status == ArticulatedPlacementStatus.Unresolved)}, " +
             $"unresolved_indices={string.Join(' ', Enumerable.Range(0, Samples).Where(i => hingeStatuses[i] == ArticulatedPlacementStatus.Unresolved))}");
+        Console.WriteLine($"# maximum accepted guide residual (m)={maxAcceptedMetres:R}");
+        // Separately compare identical accepted coverage on the M4.S.1 intersection.
+        measure("hinge-common-361", Samples - 23, () => Fit(true));
 
         const double heartRadius = 10, guideRadius = 9.5, wheelRadius = 0.2, reference = 4.123;
         var quadrature = new QuadratureSettings(1e-12, 1e-13);
@@ -58,20 +61,23 @@ internal static class KinematicBenchmarks
         DirectedTrackGeometry Bind(string id, string from, string to, double start, double end) =>
             new(new(id, from, to, end - start, [new(id, 0, end - start)], true), geometry, 0, start, end);
 
-        (long, double, double) Fit()
+        (long, double, double) Fit(bool commonOnly)
         {
             long work = 0;
             double error = 0;
             for (int i = 0; i < Samples; i++)
             {
+                if (commonOnly && i is >= 161 and <= 183) { continue; }
                 var fit = KinematicHingePlacement.Fit(parent, child, targets[i], -1, 1, 0, 1e-8);
                 work += fit.Evaluations;
                 if (hingeRuns > 0 && fit.Status != hingeStatuses[i])
                 { throw new InvalidOperationException($"Hinge fit {i} changed status between runs."); }
                 hingeStatuses[i] = fit.Status;
-                if (fit.Status == ArticulatedPlacementStatus.Unresolved && fit.ChildWorldPose is null) { continue; }
-                if (fit.AngleRadians is not double angle || fit.Status != ArticulatedPlacementStatus.Complete)
+                if (!commonOnly && fit.Status == ArticulatedPlacementStatus.Unresolved && fit.ChildWorldPose is null) { continue; }
+                if (fit.AngleRadians is not double angle || fit.Status != ArticulatedPlacementStatus.Complete
+                    || fit.ChildWorldPose is null || fit.MaximumGuideResidualMetres is not double residual || !(residual <= 1e-8))
                 { throw new InvalidOperationException($"Hinge fit {i} failed with {fit.Status}."); }
+                maxAcceptedMetres = Math.Max(maxAcceptedMetres, residual);
                 error = Math.Max(error, Math.Abs(angle - HingeAngle(i)));
             }
             if (error > 1e-8) { throw new InvalidOperationException("Hinge angle exceeded its reference tolerance."); }

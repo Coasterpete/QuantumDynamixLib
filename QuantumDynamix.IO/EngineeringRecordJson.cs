@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using QuantumDynamix.Math;
 using QuantumDynamix.Telemetry;
 
@@ -38,8 +39,24 @@ public static class EngineeringRecordJson
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RequireFields } },
         Converters = { new VectorConverter(), new QuaternionConverter(), new Int64StringConverter() }
     };
+
+    // Apply presence checks only to this interchange. Positional sample structs
+    // otherwise deserialize missing properties as their CLR zero values.
+    private static void RequireFields(JsonTypeInfo type)
+    {
+        if (type.Kind != JsonTypeInfoKind.Object) { return; }
+        foreach (var property in type.Properties)
+        {
+            if (property.Set is not null && property.Name is not ("before" or "after" or "contactResultants"))
+            { property.IsRequired = true; }
+        }
+    }
 
     public static string WriteHeader(EngineeringRunHeader header) =>
         JsonSerializer.Serialize(header ?? throw new ArgumentNullException(nameof(header)), Options);
@@ -54,8 +71,22 @@ public static class EngineeringRecordJson
     public static AcceptedStepRecord ReadStep(string line, EngineeringRunHeader header)
     {
         ArgumentNullException.ThrowIfNull(header);
-        return JsonSerializer.Deserialize<AcceptedStepRecord>(line, Options) ?? throw new JsonException("An accepted step is required.");
+        var step = JsonSerializer.Deserialize<StepLine>(line, Options) ?? throw new JsonException("An accepted step is required.");
+        var s = step.Snapshot;
+        var snapshot = new EngineeringSnapshot(s.TimeSeconds, s.TopologyRevision, s.Fidelity,
+            s.Bodies, s.Wheels, s.Contacts, s.Devices, s.Air, s.Vibration);
+        return new(step.Sequence, step.StartTimeSeconds, snapshot, step.Events, step.ContactLoads, step.ContactResultants);
     }
+
+    // In-memory callers can omit empty collections. On the wire they must
+    // be explicit arrays, except for resultants added during schema 1.
+    private sealed record StepLine(long Sequence, double StartTimeSeconds, SnapshotLine Snapshot,
+        EngineeringEvent[] Events, EngineeringContactLoad[] ContactLoads,
+        EngineeringContactResultant[] ContactResultants = null!);
+
+    private sealed record SnapshotLine(double TimeSeconds, long TopologyRevision, EngineeringFidelity Fidelity,
+        EngineeringBodySample[] Bodies, EngineeringWheelSample[] Wheels, EngineeringContactSample[] Contacts,
+        EngineeringDeviceSample[] Devices, EngineeringAirSample[] Air, EngineeringVibrationSample[] Vibration);
 
     private sealed class VectorConverter : JsonConverter<Vector3d>
     {

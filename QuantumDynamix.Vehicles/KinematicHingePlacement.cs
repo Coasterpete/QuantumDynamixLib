@@ -86,6 +86,13 @@ public static class KinematicHingePlacement
                 }
                 return true;
             });
+        // For one full-leverage guide the scaled gradient is sin(angle error).
+        // Limit default stationarity to the corresponding small-angle guide budget.
+        // Multiple guides can cancel, so the world-space checks remain mandatory.
+        options ??= new NonlinearOptimizationOptions
+        {
+            GradientTolerance = System.Math.Clamp(positionToleranceMetres / scale, double.Epsilon, 1e-8)
+        };
         var fit = NonlinearOptimizer.Minimize(problem, [[initialAngleRadians]], options, cancellationToken);
         if (fit.Status == NonlinearOptimizationStatus.Cancelled)
         { return new(ArticulatedPlacementStatus.Cancelled, null, null, null, fit.Evaluations); }
