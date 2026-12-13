@@ -51,7 +51,7 @@ internal static class ConstrainedLeastSquares
         int n = free.Length;
         double[,] transpose = new double[n, equations.Count];
         for (int j = 0; j < equations.Count; j++) { for (int i = 0; i < n; i++) { transpose[i, j] = equations[j].Row[i]; } }
-        var constraintQr = new PivotedQr(transpose, rankTolerance: rankTolerance, cancellationToken: cancellationToken);
+        var constraintQr = new PivotedQr(transpose, rankTolerance: rankTolerance, cancellationToken: cancellationToken, takeOwnership: true);
         int rank = constraintQr.Rank;
         double[] y = new double[rank];
         for (int i = 0; i < rank; i++)
@@ -84,7 +84,7 @@ internal static class ConstrainedLeastSquares
                 for (int i = 0; i < n; i++) { reduced[row, j] += matrix[row, free[i]] * constraintQr.Q[i, rank + j]; }
             }
         }
-        var qr = new PivotedQr(reduced, false, rankTolerance, cancellationToken);
+        var qr = new PivotedQr(reduced, false, rankTolerance, cancellationToken, takeOwnership: true);
         if (qr.Rank != nullity) { return new(null, false, qr.Rank, rank, 0, 0, "The data and constraints do not determine a unique, numerically resolved fit."); }
         double[] solution = qr.Solve(reducedRhs);
         double[] values = new double[count];
@@ -132,19 +132,32 @@ internal static class ConstrainedLeastSquares
 
     internal static double Norm(IEnumerable<double> values)
     {
-        double scale = 0;
-        double sum = 1;
-        foreach (double value in values)
+        var norm = new ScaledNorm();
+        foreach (double value in values) { norm.Add(value); }
+        return norm.Value;
+    }
+
+    private struct ScaledNorm
+    {
+        private double scale, sum;
+
+        internal void Add(double value)
         {
             if (!double.IsFinite(value)) { throw new ArithmeticException("Least-squares data are not finite."); }
             double absolute = System.Math.Abs(value);
-            if (absolute == 0) { continue; }
+            if (absolute == 0) { return; }
             if (scale < absolute) { sum = 1 + sum * (scale / absolute) * (scale / absolute); scale = absolute; }
             else { sum += (absolute / scale) * (absolute / scale); }
         }
-        double result = scale == 0 ? 0 : scale * System.Math.Sqrt(sum);
-        if (!double.IsFinite(result)) { throw new ArithmeticException("Least-squares norm exceeds finite range."); }
-        return result;
+
+        internal readonly double Value
+        {
+            get
+            {
+                double value = scale == 0 ? 0 : scale * System.Math.Sqrt(sum);
+                return double.IsFinite(value) ? value : throw new ArithmeticException("Least-squares norm exceeds finite range.");
+            }
+        }
     }
 
     internal sealed class PivotedQr
@@ -155,11 +168,12 @@ internal static class ConstrainedLeastSquares
         internal int Rank { get; }
         private readonly List<double[]> reflectors = new();
         internal PivotedQr(double[,] matrix, bool formOrthogonal = true, double rankTolerance = 1e-12,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, bool takeOwnership = false)
         {
             int m = matrix.GetLength(0);
             int n = matrix.GetLength(1);
-            R = (double[,])matrix.Clone();
+            // Only freshly assembled, unaliased work matrices may be overwritten.
+            R = takeOwnership ? matrix : (double[,])matrix.Clone();
             Q = formOrthogonal ? new double[m, m] : new double[0, 0];
             if (formOrthogonal) { for (int i = 0; i < m; i++) { Q[i, i] = 1; } }
             Permutation = Enumerable.Range(0, n).ToArray();
@@ -172,7 +186,9 @@ internal static class ConstrainedLeastSquares
                 double largest = -1;
                 for (int j = k; j < n; j++)
                 {
-                    double norm = Norm(Enumerable.Range(k, m - k).Select(i => R[i, j]));
+                    var column = new ScaledNorm();
+                    for (int i = k; i < m; i++) { column.Add(R[i, j]); }
+                    double norm = column.Value;
                     if (norm > largest) { largest = norm; best = j; }
                 }
                 if (k == 0) { initial = largest; }
@@ -182,7 +198,8 @@ internal static class ConstrainedLeastSquares
                     for (int i = 0; i < m; i++) { (R[i, k], R[i, best]) = (R[i, best], R[i, k]); }
                     (Permutation[k], Permutation[best]) = (Permutation[best], Permutation[k]);
                 }
-                double[] v = Enumerable.Range(k, m - k).Select(i => R[i, k] / largest).ToArray();
+                double[] v = new double[m - k];
+                for (int i = k; i < m; i++) { v[i - k] = R[i, k] / largest; }
                 v[0] += v[0] >= 0 ? 1 : -1;
                 double normV = Norm(v);
                 for (int i = 0; i < v.Length; i++) { v[i] /= normV; }
