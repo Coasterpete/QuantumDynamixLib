@@ -41,6 +41,31 @@ public sealed class WheelRailContactTests
     private static IReadOnlyList<RigidBodyLoads> NoLoads(double time, MultibodyState state) => new RigidBodyLoads[state.Bodies.Count];
 
     [TestMethod]
+    public void StraightTransferBracketsPhysicalImpactWithoutCountingProjection()
+    {
+        var system = SystemFor();
+        var flight = new StraightContactCoverage.Branch(0, 0, 0, [new(0, 0, 10)], 5, 0, .003, 0, -9.81);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp(), bytes = GC.GetAllocatedBytesForCurrentThread();
+        var events = StraightContactCoverage.First([flight], .025, 12.5e-6, 128);
+        Console.WriteLine($"Coverage {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F4} ms {GC.GetAllocatedBytesForCurrentThread()-bytes} bytes");
+        Assert.IsNotNull(events);
+        var impact = events.Single();
+        double rate = -System.Math.Sqrt(2 * 9.81 * .003);
+        Assert.IsTrue(impact.MinimumRate <= rate && rate <= impact.MaximumRate);
+        // The exact free-flight endpoint is supplied to an isolated inelastic
+        // impact. No additional gravitational impulse during the impact.
+        var initial = State(velocity: rate * Vector3d.UnitZ);
+        var step = ContactMultibodyIntegrator.Step(system, initial, 0, .001, NoLoads, Controls);
+        Assert.AreEqual(-2 * rate, step.ContactImpulses.Single().NormalImpulse, Controls.ImpulseTolerance);
+        TestMath.Near(default, step.State.Bodies[0].LinearVelocity, Controls.VelocityTolerance);
+        TestMath.Near(initial.Bodies[0].Pose.Position, step.State.Bodies[0].Pose.Position, Controls.PositionTolerance);
+        var projection = step.MeasureNumericalProjection(initial.Bodies[0].Pose.Position);
+        Assert.AreEqual(0, projection.KineticEnergyChange, Controls.ImpulseTolerance);
+        TestMath.Near(default, projection.WorldLinearMomentumChange, Controls.ImpulseTolerance);
+        Assert.AreEqual(-2 * 9.81 * .003, .5 * rate * step.ContactImpulses[0].NormalImpulse, Controls.ImpulseTolerance);
+    }
+
+    [TestMethod]
     public void TwelveRedundantContactsRetainAllThirtySixComparisonRows()
     {
         const int count = 12;
