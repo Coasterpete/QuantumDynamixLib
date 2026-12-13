@@ -31,6 +31,7 @@ public sealed class SplineCurve3d
 {
     private readonly Vector3d[] controls;
     private readonly bool useReducedTangentJet;
+    private readonly bool constant;
     public SplineDefinition Definition { get; }
     public IReadOnlyList<Vector3d> ControlPoints { get; }
     public double Minimum => Definition.Minimum;
@@ -44,6 +45,7 @@ public sealed class SplineCurve3d
         if (controls.Length != definition.ControlPointCount) { throw new ArgumentException("Control count does not match the spline definition.", nameof(controlPoints)); }
         Definition = definition;
         ControlPoints = Array.AsReadOnly(controls);
+        constant = controls.AsSpan().IndexOfAnyExcept(controls[0]) < 0;
         useReducedTangentJet = definition.SupportsReducedSpatialJet
             && controls.All(point => point.MaxAbsComponent <= 1e100);
         if (definition.IsPeriodic)
@@ -116,20 +118,36 @@ public sealed class SplineCurve3d
     private CurveJet3d Evaluate(double parameter, EvaluationSide side, int derivativeOrder, Span<double> basis)
     {
         Check.Argument(parameter, Minimum, Maximum, side);
+        int available = side == EvaluationSide.Automatic && derivativeOrder > 0
+            ? System.Math.Clamp(Definition.ContinuityAt(parameter), 0, derivativeOrder) : derivativeOrder;
+        if (constant) { return new(controls[0], default, default, default, available); }
         int first = Definition.EvaluateBasisInto(parameter, derivativeOrder, side, basis);
         int count = Definition.Degree + 1;
+        // Partition of unity removes the origin from every derivative. Omit the
+        // dominant basis function, whose quotient derivative can lose precision.
+        int pivot = 0;
+        for (int j = 1; j < count; j++) { if (basis[j] > basis[pivot]) { pivot = j; } }
+        Vector3d origin = controls[first + pivot];
         Span<Vector3d> values = stackalloc Vector3d[4];
         values.Clear();
         for (int order = 0; order <= derivativeOrder; order++)
         {
             ReadOnlySpan<double> row = basis.Slice(order * count, count);
-            Vector3d value = default;
-            for (int j = 0; j < count; j++) { value += controls[first + j] * row[j]; }
-            values[order] = value;
+            double x = 0, y = 0, z = 0;
+            for (int j = 0; j < count; j++)
+            {
+                Vector3d p = controls[first + j];
+                x += (p.X - origin.X) * row[j];
+                y += (p.Y - origin.Y) * row[j];
+                z += (p.Z - origin.Z) * row[j];
+            }
+            values[order] = new(x, y, z);
         }
-        int available = side == EvaluationSide.Automatic && derivativeOrder > 0
-            ? System.Math.Clamp(Definition.ContinuityAt(parameter), 0, derivativeOrder) : derivativeOrder;
-        return new(values[0], values[1], values[2], values[3], available);
+        // Keep the established two-term interpolation rounding for linear geometry.
+        Vector3d position = count == 2 && controls[first] != controls[first + 1]
+            ? controls[first] * basis[0] + controls[first + 1] * basis[1]
+            : origin + values[0];
+        return new(position, values[1], values[2], values[3], available);
     }
 
     private Vector3d EvaluateDerivative(double parameter, int order, EvaluationSide side)
@@ -145,6 +163,7 @@ public sealed class SplineCurve3d
 public sealed class ScalarSpline : IScalarFunction
 {
     private readonly double[] coefficients;
+    private readonly bool constant;
     public SplineDefinition Definition { get; }
     public IReadOnlyList<double> Coefficients { get; }
     public double Minimum => Definition.Minimum;
@@ -160,7 +179,8 @@ public sealed class ScalarSpline : IScalarFunction
         { throw new ArgumentException("Supply one finite coefficient per control point.", nameof(coefficients)); }
         Definition = definition;
         Coefficients = Array.AsReadOnly(this.coefficients);
-        if (definition.IsPeriodic)
+        constant = this.coefficients.AsSpan().IndexOfAnyExcept(this.coefficients[0]) < 0;
+        if (definition.IsPeriodic && !constant)
         {
             double valueScale = System.Math.Max(1, this.coefficients.Max(c => System.Math.Abs(c - this.coefficients[0])));
             SplineBasisSample left = definition.EvaluateBasis(Minimum, definition.Degree - 1, EvaluationSide.Right);
@@ -193,15 +213,21 @@ public sealed class ScalarSpline : IScalarFunction
 
     public ScalarJet Evaluate(double parameter, EvaluationSide side = EvaluationSide.Automatic)
     {
-        SplineBasisSample basis = Definition.EvaluateBasis(parameter, 3, side);
+        Check.Argument(parameter, Minimum, Maximum, side);
         int available = side == EvaluationSide.Automatic ? System.Math.Clamp(Definition.ContinuityAt(parameter), 0, 3) : 3;
+        if (constant) { return new(coefficients[0], 0, 0, 0, available); }
+        SplineBasisSample basis = Definition.EvaluateBasis(parameter, 3, side);
         return new(Sum(basis, 0), Sum(basis, 1), Sum(basis, 2), Sum(basis, 3), available);
     }
 
     private double Sum(SplineBasisSample basis, int order)
     {
+        int pivot = 0;
+        for (int j = 1; j < basis.Count; j++) { if (basis[0, j] > basis[0, pivot]) { pivot = j; } }
+        double origin = coefficients[basis.FirstControlPoint + pivot];
         double value = 0;
-        for (int j = 0; j < basis.Count; j++) { value += coefficients[basis.FirstControlPoint + j] * basis[order, j]; }
+        for (int j = 0; j < basis.Count; j++) { value += (coefficients[basis.FirstControlPoint + j] - origin) * basis[order, j]; }
+        if (order == 0) { value += origin; }
         if (!double.IsFinite(value)) { throw new ArithmeticException("Spline value exceeds finite range."); }
         return value;
     }

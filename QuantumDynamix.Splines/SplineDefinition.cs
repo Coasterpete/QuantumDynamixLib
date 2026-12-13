@@ -100,6 +100,9 @@ public sealed class SplineDefinition
         return new(first, Degree + 1, derivativeOrder, values);
     }
 
+    internal int FirstActive(double parameter, EvaluationSide side) =>
+        SplineBasis.FindSpan(knots, Degree, ControlPointCount, parameter, side == EvaluationSide.Left) - Degree;
+
     // Internal fixed-order callers supply a buffer of (order + 1) * (Degree + 1) entries.
     internal int EvaluateBasisInto(double parameter, int derivativeOrder, EvaluationSide side, Span<double> values) =>
         SplineBasis.Evaluate(knots, scaledWeights, Degree, parameter,

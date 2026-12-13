@@ -13,6 +13,9 @@ public readonly record struct ArcLengthInversion(double Parameter, double Statio
 
 /// <summary>Immutable cumulative arc-length map. Zero-length spans and possible value jumps are rejected.
 /// Cached values and partial integrals share the requested absolute/relative length budget.</summary>
+/// <remarks>Linear spans use projective station fractions. Higher degrees use estimated quadrature
+/// errors after conditioning the rational denominator. A representable length need not have a
+/// representable inverse parameter within the requested station tolerance.</remarks>
 public sealed class ArcLengthMap
 {
     private readonly double[] parameters;
@@ -153,7 +156,16 @@ public sealed class ArcLengthMap
         int index = ~exact - 1;
         double low = parameters[index];
         double high = parameters[index + 1];
-        double parameter = initial ?? low + (high - low) * ((station - stations[index]) / (stations[index + 1] - stations[index]));
+        double fraction = (station - stations[index]) / (stations[index + 1] - stations[index]);
+        if (Curve.Definition.Degree == 1)
+        {
+            int first = Curve.Definition.FirstActive(low, EvaluationSide.Right);
+            double left = Curve.Definition.Weights[first], right = Curve.Definition.Weights[first + 1];
+            double scale = System.Math.Max(left, right);
+            double numerator = fraction * (left / scale);
+            fraction = numerator / (numerator + (1 - fraction) * (right / scale));
+        }
+        double parameter = initial ?? low + (high - low) * fraction;
         Inversion inversion = BracketedInversion.Solve(low, high, parameter, tolerance, maximumIterations,
             (Map: this, Index: index, Station: station), static (query, x) =>
             {
@@ -183,7 +195,7 @@ public sealed class ArcLengthMap
         double fraction = (b - a) / (Curve.Maximum - Curve.Minimum);
         var local = Settings.WithTolerances(System.Math.Max(double.Epsilon, Settings.AbsoluteTolerance * fraction / 4),
             Settings.RelativeTolerance / 4);
-        try { return AdaptiveGaussKronrod.Integrate(speed, a, b, local, adaptiveLeaves); }
+        try { return CurveLengthIntegration.Integrate(Curve, a, b, speed, local, adaptiveLeaves); }
         catch (NumericalConvergenceException ex)
         {
             double? tolerance = ex.ResidualBudget?.Limit;
