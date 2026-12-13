@@ -40,6 +40,55 @@ public sealed class WheelRailContactTests
     private static IReadOnlyList<RigidBodyLoads> NoLoads(double time, MultibodyState state) => new RigidBodyLoads[state.Bodies.Count];
 
     [TestMethod]
+    public void RotatingPairPhysicalImpulsePrecedesProjection()
+    {
+        var unit = new RigidBodyMassProperties(1, Matrix3x3d.Diagonal(1, 1, 1));
+        var system = SystemFor(masses: [unit, unit], joints: [new(0, 1, Vector3d.UnitZ, -Vector3d.UnitZ)]);
+        double worst = 0;
+        foreach (bool supported in new[] { false, true })
+        foreach (double h in new[] { .001, .0005, .00025, .000125 })
+        {
+            var origin = new Vector3d(5, 0, supported ? .2 : .3);
+            var start = new MultibodyState(new[] {
+                new RigidBodyState(new(origin, Quaterniond.Identity), -Vector3d.UnitX, Vector3d.UnitY),
+                new RigidBodyState(new(origin + 2 * Vector3d.UnitZ, Quaterniond.Identity), Vector3d.UnitX, Vector3d.UnitY) });
+            var gravity = new RigidBodyLoads(new(0, 0, supported ? -9.81 : 0), default);
+            var result = ContactMultibodyIntegrator.Step(system, start, 0, h, (_, _) => [gravity, gravity], Controls);
+            double joint = result.JointImpulses[0].ImpulseOnA.Z / h;
+            double support = result.ContactImpulses[0].NormalImpulse / h;
+            var a = result.State.Bodies[0];
+            var b = result.State.Bodies[1];
+            var projection = result.MeasureNumericalProjection(origin);
+            Console.WriteLine($"{supported} {h:R} J={joint:R} N={support:R} a={a.LinearVelocity.Z/h:R} gap={result.AcceptedContacts[0].Gap:R} dP={projection.WorldLinearMomentumChange.Length:R} dL={projection.WorldAngularMomentumChange.Length:R} dK={projection.KineticEnergyChange:R}");
+            // Unit masses and inertia. The impulses do zero instantaneous work
+            // at the initial velocities. The quadratic kick energy is O(h²).
+            var raw = result.UnprojectedState.Bodies;
+            double kick = supported ? 2 * h * h : h * h;
+            double energy = 0;
+            Vector3d angular = default;
+            foreach (var body in result.State.Bodies)
+            {
+                energy += .5 * (Vector3d.Dot(body.LinearVelocity, body.LinearVelocity)
+                    + Vector3d.Dot(body.BodyAngularVelocity, body.BodyAngularVelocity));
+                angular += body.WorldAngularVelocity + Vector3d.Cross(body.Pose.Position - origin, body.LinearVelocity);
+            }
+            TestMath.Near((supported ? -2 * h : 0) * Vector3d.UnitZ + projection.WorldLinearMomentumChange,
+                a.LinearVelocity + b.LinearVelocity, Controls.ImpulseTolerance);
+            TestMath.Near(4 * Vector3d.UnitY + projection.WorldAngularMomentumChange, angular, Controls.ImpulseTolerance);
+            Assert.AreEqual(2 + kick + projection.KineticEnergyChange, energy, Controls.ImpulseTolerance);
+            Assert.AreEqual(supported ? 0 : h, raw[0].LinearVelocity.Z, Controls.ImpulseTolerance);
+            Assert.AreEqual(supported ? -2 * h : -h, raw[1].LinearVelocity.Z, Controls.ImpulseTolerance);
+            Assert.AreEqual(supported ? 0 : h, a.LinearVelocity.Z, h * h * h + Controls.ImpulseTolerance);
+            Assert.AreEqual(supported ? -2 * h : -h, b.LinearVelocity.Z, h * h * h + Controls.ImpulseTolerance);
+            Assert.AreEqual(origin.Z + (supported ? 0 : .5 * h * h), a.Pose.Position.Z, Controls.PositionTolerance);
+            if (supported) { Assert.AreEqual(0, result.AcceptedContacts[0].Gap, Controls.PositionTolerance); }
+            worst = System.Math.Max(worst, System.Math.Abs(joint - (supported ? -7.81 : 1)));
+            worst = System.Math.Max(worst, System.Math.Abs(support - (supported ? 17.62 : 0)));
+        }
+        Assert.IsTrue(worst <= Controls.ImpulseTolerance / .001, $"force error {worst:R} N");
+    }
+
+    [TestMethod]
     public void ExactCoulombCertificateBoundsFrozenMotionAndRechecksWhenSlipChanges()
     {
         var wheel = new WheelDefinition("wheel", 0, new(default, new Quaterniond(0.5, 0.5, 0.5, 0.5)), Tread);

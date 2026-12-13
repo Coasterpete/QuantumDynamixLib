@@ -275,9 +275,10 @@ public static class ContactMultibodyIntegrator
         double[,] rows = Rows(initial, state, contacts);
         int equalities = initial.PositionError.Length;
         var lower = new double[rows.GetLength(0)];
-        for (int i = 0; i < equalities; i++) { lower[i] = -initial.PositionError[i] / step; }
-        // Revolute bearing bias contributes to the discrete velocity target.
-        for (int i = 3 * dynamics.Joints.Count; i < equalities; i++) { lower[i] -= step * initial.Bias[i]; }
+        // Differentiating Jv = 0 gives Ja = -J'v. Include the rotating-anchor
+        // acceleration in the physical solve, before endpoint projection.
+        for (int i = 0; i < equalities; i++)
+        { lower[i] = -initial.PositionError[i] / step - step * initial.Bias[i]; }
         for (int i = 0; i < contacts.Count; i++) { lower[equalities + i] = -contacts[i].Gap / step; }
         return (initial, contacts, free, rows, lower);
     }
