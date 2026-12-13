@@ -220,26 +220,28 @@ internal sealed partial class ExactCoulombCertificate
         double tolerance, out double publishedRadius)
     {
         publishedRadius = 0;
-        if ((Two * radius - Rational.FromDouble(tolerance)).Sign > 0) { return false; }
-        for (int i = 0; i < exact.Length; i++)
-        {
-            if (!TryRound(exact[i], tolerance / 4, out rounded[i], out _)) { return false; }
-        }
-        Rational enclosure = radius + RoundingNorm(exact, rounded);
-        if ((Two * enclosure - Rational.FromDouble(tolerance)).Sign > 0) { return false; }
-        publishedRadius = enclosure.UpperDouble();
-        return publishedRadius <= tolerance / 2;
-    }
-
-    private static Rational RoundingNorm(ReadOnlySpan<Rational> exact, ReadOnlySpan<double> rounded)
-    {
+        if (exact.Length != 3 || rounded.Length < 3 || radius.Sign < 0) { return false; }
+        Rational budget = Rational.FromDouble(tolerance);
+        if ((Two * radius - budget).Sign > 0) { return false; }
+        Span<double> candidate = stackalloc double[3];
         Rational squared = default;
-        for (int i = 0; i < exact.Length; i++)
+        for (int i = 0; i < candidate.Length; i++)
         {
-            Rational delta = exact[i] - Rational.FromDouble(rounded[i]);
-            squared += delta * delta;
+            candidate[i] = exact[i].ToDouble();
+            if (!double.IsFinite(candidate[i])) { return false; }
+            Rational error = (exact[i] - Rational.FromDouble(candidate[i])).Abs();
+            if ((Four * error - budget).Sign > 0) { return false; }
+            squared += error * error;
         }
-        return squared.SqrtUpper();
+        Rational enclosure = radius + squared.SqrtUpper();
+        if ((Two * enclosure - budget).Sign > 0) { return false; }
+        double outward = enclosure.UpperDouble();
+        // Dividing a subnormal budget by two can round it up. Compare the
+        // diameter of the actual binary64 output in exact arithmetic.
+        if ((Two * Rational.FromDouble(outward) - budget).Sign > 0) { return false; }
+        candidate.CopyTo(rounded);
+        publishedRadius = outward;
+        return true;
     }
 
     private static Rational Minimum(Rational a, Rational b) => (a - b).Sign <= 0 ? a : b;

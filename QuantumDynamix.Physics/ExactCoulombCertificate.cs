@@ -671,15 +671,6 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
         }
     }
 
-    private static bool TryRound(Rational value, double tolerance, out double rounded, out Rational error)
-    {
-        rounded = value.ToDouble();
-        error = default;
-        if (!double.IsFinite(rounded)) { return false; }
-        error = (value - Rational.FromDouble(rounded)).Abs();
-        return (Rational.FromDouble(tolerance) - error).Sign >= 0;
-    }
-
     private int[] ExtendWithStickingRows(FrozenRows problem, int[] active)
     {
         var selected = new List<int>(active);
