@@ -8,6 +8,7 @@ using QuantumDynamix.Physics;
 using QuantumDynamix.Splines.Curves;
 using QuantumDynamix.Track;
 using static QuantumDynamix.Tests.RailTestFixtures;
+using Rational = QuantumDynamix.Physics.ExactCoulombCertificate.Rational;
 
 namespace QuantumDynamix.Tests;
 
@@ -38,6 +39,46 @@ public sealed class WheelRailContactTests
             pairs ?? wheels.Select(w => new WheelRailPair(w.Id, patches[0].Id)).ToArray());
     }
     private static IReadOnlyList<RigidBodyLoads> NoLoads(double time, MultibodyState state) => new RigidBodyLoads[state.Bodies.Count];
+
+    [TestMethod]
+    public void TwelveRedundantContactsRetainAllThirtySixComparisonRows()
+    {
+        const int count = 12;
+        var normals = new double[count, 6];
+        var tangents = new double[2 * count, 6];
+        for (int i = 0; i < count; i++)
+        {
+            normals[i, 2] = tangents[2 * i, 0] = tangents[2 * i + 1, 1] = 1;
+        }
+        // Equal seed weights are only a proposal. All rows constrain one
+        // body, and the tiny horizontal motion can be stopped inside the disk.
+        var verifier = new ExactCoulombCertificate(5_000_000);
+        var proof = verifier.Recover(new MultibodySystem([Mass()], []),
+            [1e-15, 0, -.375, 0, 0, 0], normals, tangents, 0, new double[count],
+            Enumerable.Repeat(.0625, count).ToArray(), .2, Controls, approximateVelocity: [1e-15, 0, 0, 0, 0, 0]);
+        Assert.IsTrue(proof.HasValue, verifier.Diagnostic);
+        Assert.IsFalse(proof.Value.Unique);
+        Assert.AreEqual(CoulombReactionEvidence.Unresolved, proof.Value.Reactions);
+        TestMath.Near(new(-2e-15, 0, .75), proof.Value.Resultant!.Value, proof.Value.ResultantUncertainty!.Value);
+    }
+
+    [TestMethod]
+    public void RoundingAndRadiusShareOnePublicationDiameter()
+    {
+        // At 2^52 the spacing is one. Adding 1/4 rounds back to the integer.
+        Rational quarter = Rational.FromDouble(.25);
+        Rational x = Rational.FromDouble(4503599627370496) + quarter;
+        static bool Publish(Rational[] center, double radius, double tolerance) =>
+            ExactCoulombCertificate.TryPublish(center, new double[3], Rational.FromDouble(radius), tolerance, out _);
+        Assert.IsTrue(Publish([x, default, default], 0, double.BitIncrement(1)));
+        Assert.IsFalse(Publish([x, default, default], 0, double.BitDecrement(1)));
+        Assert.IsTrue(Publish([x, default, default], double.BitDecrement(.25), 1));
+        Assert.IsFalse(Publish([x, default, default], double.BitIncrement(.25), 1));
+        Assert.IsTrue(Publish([default, default, default], double.BitDecrement(.5), 1));
+        Assert.IsFalse(Publish([default, default, default], double.BitIncrement(.5), 1));
+        Assert.IsTrue(Publish([x, x, x], .06, 1));
+        Assert.IsFalse(Publish([x, x, x], .07, 1));
+    }
 
     [TestMethod]
     public void RotatingPairPhysicalImpulsePrecedesProjection()

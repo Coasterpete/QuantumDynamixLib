@@ -26,6 +26,9 @@ public sealed class ProductionEntranceDiagnosisTests
         RigidBodyLoads[] gravity = system.Dynamics.Bodies.Select(body => new RigidBodyLoads(new(0, 0, -9.81 * body.Mass), default)).ToArray();
         var frozen = ContactMultibodyIntegrator.AssembleFrozenImpulse(system, state, 0, step, (_, _) => gravity, settings);
 
+        if (Environment.GetEnvironmentVariable("QD_B2_ARCHIVE") is { } archive)
+        { ReplayArchive(archive, eccentric, system.Dynamics, settings); }
+
         var scaling = new ReferenceEntranceMass(system.Dynamics, state);
         double[] free = scaling.ScaleRawVelocity(frozen.Free);
         ReferenceBilateral[] bilateral = Enumerable.Range(0, frozen.Equalities)
@@ -86,9 +89,22 @@ public sealed class ProductionEntranceDiagnosisTests
                 frozen.Lower, frozen.Candidate.Multipliers, mu, settings, trySticking: true, inspect: result => sticking = result);
         }
         var regimes = new List<string>();
-        var recovery = new ExactCoulombCertificate(5_000_000);
-        _ = recovery.Recover(system.Dynamics, frozen.Free, frozen.Rows, frozen.Tangents, frozen.Equalities,
-            frozen.Lower, frozen.Candidate.Multipliers, mu, settings, regimes.Add);
+        long clock = System.Diagnostics.Stopwatch.GetTimestamp(), allocated = GC.GetAllocatedBytesForCurrentThread();
+        int previous = 0;
+        void Measure(string phase, int work)
+        {
+            double ms = System.Diagnostics.Stopwatch.GetElapsedTime(clock).TotalMilliseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            TestContext.WriteLine($"{phase}: {ms:F3} ms, {bytes} bytes, {work - previous} units");
+            previous = work;
+            clock = System.Diagnostics.Stopwatch.GetTimestamp();
+            allocated = GC.GetAllocatedBytesForCurrentThread();
+        }
+        var recovery = new ExactCoulombCertificate(5_000_000) { Measure = Measure };
+        var recovered = recovery.Recover(system.Dynamics, frozen.Free, frozen.Rows, frozen.Tangents, frozen.Equalities,
+            frozen.Lower, frozen.Candidate.Multipliers, mu, settings, regimes.Add, frozen.Candidate.Values);
+        Assert.IsTrue(recovered.HasValue, recovery.Diagnostic);
+        Assert.IsNotNull(recovered.Value.Resultant);
         Directory.CreateDirectory(directory);
         var report = new
         {
@@ -111,7 +127,7 @@ public sealed class ProductionEntranceDiagnosisTests
             IdealBilateral = idealBilateral, IdealContacts = idealContacts, NormalDifference = normalDifference,
             TangentPlaneDifference = tangentPlaneDifference, TargetDifference = targetDifference,
             FirstDiagnostic = firstDiagnostic, SecondDiagnostic = verifier.Diagnostic, verifier.WorkUsed,
-            RecoveryRegimes = regimes, RecoveryDiagnostic = recovery.Diagnostic,
+            RecoveryRegimes = regimes, RecoveryWork = recovery.WorkUsed, RecoveryProof = recovered, RecoveryDiagnostic = recovery.Diagnostic,
             Contacts = frozen.Contacts.Select((contact, i) => new
             {
                 contact.WheelId, contact.PatchId, contact.Gap,
@@ -125,5 +141,46 @@ public sealed class ProductionEntranceDiagnosisTests
         static double[][] Jagged(double[,] matrix) => Enumerable.Range(0, matrix.GetLength(0))
             .Select(i => Enumerable.Range(0, matrix.GetLength(1)).Select(j => matrix[i, j]).ToArray()).ToArray();
         static double MaximumDifference(double[] a, double[] b) => a.Zip(b, (left, right) => Bcl.Abs(left - right)).Max();
+    }
+
+    private void ReplayArchive(string directory, bool eccentric, MultibodySystem dynamics, ContactSolverSettings settings)
+    {
+        byte[] bytes = File.ReadAllBytes(Path.Combine(directory, eccentric ? "eccentric.json" : "symmetric.json"));
+        Assert.AreEqual(eccentric
+            ? "DF585B8B5492B577F449E05320FD794A441CAD4D22AE1F90A68C36EFFEFBFB55"
+            : "0014143CE1026AE909BE6E241F2860D74BAF1DD8B03B9C0AF4061B789D8B9A3B",
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+        using var document = JsonDocument.Parse(bytes);
+        var data = document.RootElement;
+        double[] Vector(string key) => data.GetProperty(key).Deserialize<double[]>()!;
+        static double[,] Matrix(JsonElement element)
+        {
+            double[][] values = element.Deserialize<double[][]>()!;
+            var result = new double[values.Length, values[0].Length];
+            for (int i = 0; i < values.Length; i++)
+            for (int j = 0; j < values[i].Length; j++) { result[i, j] = values[i][j]; }
+            return result;
+        }
+        var blocks = data.GetProperty("MassBlocks");
+        Assert.AreEqual(dynamics.Bodies.Count, blocks.GetArrayLength());
+        for (int i = 0; i < dynamics.Bodies.Count; i++)
+        {
+            var m = dynamics.Bodies[i];
+            Assert.AreEqual(m.Mass, blocks[i].GetProperty("LinearDiagonal").GetDouble());
+            double[,] a = Matrix(blocks[i].GetProperty("Angular"));
+            Assert.AreEqual(m.BodyInertia, new Matrix3x3d(a[0,0], a[0,1], a[0,2], a[1,0], a[1,1], a[1,2], a[2,0], a[2,1], a[2,2]));
+        }
+        var verifier = new ExactCoulombCertificate(5_000_000);
+        var proof = verifier.Recover(dynamics, Vector("Free"), Matrix(data.GetProperty("Rows")),
+            Matrix(data.GetProperty("Tangents")), data.GetProperty("Equalities").GetInt32(), Vector("Lower"),
+            Vector("NumericRowImpulses"), data.GetProperty("Friction").GetDouble(), settings,
+            approximateVelocity: Vector("NumericVelocity"));
+        Assert.IsTrue(proof.HasValue, verifier.Diagnostic);
+        var value = proof.Value;
+        Assert.IsFalse(value.Unique);
+        Assert.AreEqual(CoulombReactionEvidence.Unresolved, value.Reactions);
+        Assert.IsTrue(2 * value.ResultantUncertainty <= settings.ImpulseTolerance);
+        TestMath.Near(new(0, 0, 16.79472), value.Resultant!.Value, 1e-7);
+        TestContext.WriteLine($"Archive eccentric={eccentric} work={verifier.WorkUsed} radii={value.LinearDeviation:R} {value.AngularDeviation:R} {value.ResultantUncertainty:R}");
     }
 }

@@ -13,7 +13,7 @@ internal sealed partial class ExactCoulombCertificate
         FrozenRows problem, Rational[] center, List<int> contacts, double[] trialImpulse, Rational mu,
         Rational cap, Rational preliminaryRadius, Rational preliminaryResidual)
     {
-        const int maximumRows = 32, maximumBases = 495;
+        const int maximumRows = 36, maximumBases = 495;
         if (contacts.Count > maximumRows / 3) { return null; }
         int count = contacts.Count;
         int[] rows = contacts.Select(i => problem.Equalities + i)
@@ -26,6 +26,7 @@ internal sealed partial class ExactCoulombCertificate
             gram[i] = new Rational[n];
             for (int j = 0; j <= i; j++) { gram[j][i] = gram[i][j] = problem.At(rows[i], response[j]); }
         }
+        Measure?.Invoke("Strict comparison and reduced Gram", WorkUsed);
         int[] indices = ChooseComparisonBasis(gram);
         int rank = indices.Length;
         if (rank == 0 || rank == n) { return null; }
@@ -168,6 +169,7 @@ internal sealed partial class ExactCoulombCertificate
         } while (NextCombination(selection, selectable.Length));
         if (independent == 0) { return null; }
 
+        Measure?.Invoke("Comparison basis bounds", WorkUsed);
         // x is in the mass ball about q0/4 of radius 3*||q0||/4 + defect.
         // Project its center and residual onto each published observable.
         Rational quarter = Rational.FromDouble(0.25);
@@ -194,8 +196,10 @@ internal sealed partial class ExactCoulombCertificate
             angular = Rational.Max(angular,
                 quarter * VectorNorm(displaced.AsSpan(6 * i + 3, 3)) + ball * problem.AngularDualNorm(i));
         }
+        Measure?.Invoke("Velocity bounds", WorkUsed);
         Rational impulse = RefineComparisonImpulse(problem, center, rows, count, indices, gram, coefficients, tails,
             inverse, inverseBounds, zHull, quarter, ball, Minimum(preliminaryRadius, Rational.FromDouble(qRadius) + defect), cap, mu);
+        Measure?.Invoke("Impulse contraction", WorkUsed);
         return (linear, angular, Minimum(impulse, (Rational.FromDouble(qRadius) + defect) * totalMass.SqrtUpper()), tested);
     }
 
@@ -203,7 +207,7 @@ internal sealed partial class ExactCoulombCertificate
     {
         int n = columns.Length;
         Charge((long)3 * n * n + (long)n * columns.Sum(col => col.Length) * 2);
-        // RefineComparison bounds n by its 32-row admission limit.
+        // RefineComparison bounds n by its 36-row admission limit.
         Span<Interval> center = stackalloc Interval[n];
         center.Clear();
         Span<Interval> halfWidth = stackalloc Interval[n];
@@ -268,6 +272,27 @@ internal sealed partial class ExactCoulombCertificate
             Rational error = ContactForceRadius(projections);
             singleTangents.Add((j, Expand((-problem.At(rows[row], center)).Enclose(), tails[row] * motion),
                 Expand(Dot(direction, centerCoordinates).Enclose(), error)));
+        }
+        if (count == 8 && rank == 16)
+        {
+            // Coefficients of actual contact forces in the comparison basis:
+            // G^-1 (z + centerCoordinates), less original-row remainder forces.
+            Charge((long)rank * rank * (n + 2));
+            var momentum = new Interval[rank];
+            for (int j = 0; j < rank; j++)
+            {
+                Rational[] projections = Enumerable.Range(0, n).Select(i =>
+                    Dot(inverse[j], gramColumns[i]) - coefficients[i][j]).ToArray();
+                momentum[j] = Expand(Dot(inverse[j], centerCoordinates).Enclose(),
+                    ContactForceRadius(projections) + motion * inverse[j][j].SqrtUpper());
+            }
+            var zeros = Enumerable.Range(0, n).Select(i => Expand(
+                ((i < count ? problem.Target[rows[i]] : default) - problem.At(rows[i], center)).Enclose(),
+                tails[i] * motion)).ToArray();
+            if (ContractPairs(coefficients, momentum, zeros, mu.Enclose()) is { } contracted)
+            {
+                for (int j = 0; j < rank; j++) { coordinates[j] = IntersectBounds(coordinates[j], contracted[j]); }
+            }
         }
         for (int sweep = 0; sweep < 2; sweep++)
         {

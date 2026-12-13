@@ -124,16 +124,41 @@ public sealed class BetaContactEntranceTests
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         TestContext.WriteLine(FormattableString.Invariant($"Certificate ms={elapsed:F3}, bytes={allocated}, GC={GC.CollectionCount(0) - gen0}/{GC.CollectionCount(1) - gen1}/{GC.CollectionCount(2) - gen2}"));
         TestContext.WriteLine($"Entrance eccentric={eccentric}: {result.Status}, work {result.VerificationWorkUsed}, {result.Diagnostic}");
-        if (result.Status is CoulombImpulseStatus.ProvenUniqueMotion or CoulombImpulseStatus.BoundedMotion)
+        TestContext.WriteLine($"Radii {result.MaximumLinearVelocityDeviation:R}, {result.MaximumAngularVelocityDeviation:R}, {result.WorldContactImpulseUncertainty:R}, peak={System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64}");
+        Assert.AreEqual(CoulombImpulseStatus.BoundedMotion, result.Status, result.Diagnostic);
+        Assert.AreEqual(CoulombReactionEvidence.Unresolved, result.ReactionEvidence);
+        Assert.IsTrue(2 * result.WorldContactImpulseUncertainty <= settings.ImpulseTolerance);
+        Assert.IsTrue(2 * result.MaximumLinearVelocityDeviation <= settings.VelocityTolerance);
+        Assert.IsTrue(2 * result.MaximumAngularVelocityDeviation <= settings.Joints.AngularConstraints.AngularVelocityTolerance);
+        TestMath.Near(new(0, 0, 16.79472), result.WorldContactImpulse!.Value, 1e-7);
+        foreach (var body in result.PostImpulseVelocityState!.Bodies) { TestMath.Near(Speed, body.LinearVelocity, 1e-7); }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void MeasureAdditionalEntrances(bool eccentric)
+    {
+        if (Environment.GetEnvironmentVariable("QD_ENTRANCE_SWEEP") != "1") { return; }
+        foreach (bool shared in new[] { false, true })
+        foreach (double h in shared ? new[] { .001 } : new[] { .0005, .00025 })
         {
-            TestMath.Near(new(0, 0, 16.79472), result.WorldContactImpulse!.Value, 1e-7);
-            foreach (var body in result.PostImpulseVelocityState!.Bodies) { TestMath.Near(Speed, body.LinearVelocity, 1e-7); }
-        }
-        else
-        {
-            Assert.AreEqual(CoulombImpulseStatus.UnresolvedMotion, result.Status);
-            Assert.IsNull(result.PostImpulseVelocityState);
-            Assert.IsNull(result.WorldContactImpulse);
+            var (system, state) = Entrance(eccentric, shared);
+            var settings = new ContactSolverSettings(0.02, 0.1, 1e-5, 1e-5, geometry: new(positionTolerance: 1e-10));
+            var gravity = system.Dynamics.Bodies.Select(b => new RigidBodyLoads(new(0, 0, -9.81 * b.Mass), default)).ToArray();
+            long start = System.Diagnostics.Stopwatch.GetTimestamp(), bytes = GC.GetAllocatedBytesForCurrentThread();
+            int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+            var result = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, state, 0, h, (_, _) => gravity,
+                settings, new(.20), 5_000_000);
+            TestContext.WriteLine($"eccentric={eccentric} shared={shared} h={h} {result.Status} work={result.VerificationWorkUsed} radii={result.MaximumLinearVelocityDeviation:R}/{result.MaximumAngularVelocityDeviation:R}/{result.WorldContactImpulseUncertainty:R} ms={System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds} bytes={GC.GetAllocatedBytesForCurrentThread()-bytes} gc={GC.CollectionCount(0)-g0}/{GC.CollectionCount(1)-g1}/{GC.CollectionCount(2)-g2} peak={System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64} {result.Diagnostic}");
+            if (result.Status == CoulombImpulseStatus.UnresolvedMotion)
+            {
+                Assert.IsNull(result.PostImpulseVelocityState);
+                Assert.IsNull(result.WorldContactImpulse);
+                continue;
+            }
+            Assert.AreEqual(CoulombImpulseStatus.BoundedMotion, result.Status);
+            TestMath.Near(new(0, 0, gravity.Sum(x => -x.Force.Z) * h), result.WorldContactImpulse!.Value, 1e-7);
         }
     }
 

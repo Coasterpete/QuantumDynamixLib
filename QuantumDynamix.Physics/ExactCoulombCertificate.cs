@@ -13,6 +13,7 @@ namespace QuantumDynamix.Physics;
 internal sealed partial class ExactCoulombCertificate(int workLimit)
 {
     private int used;
+    internal Action<string, int>? Measure { get; init; }
 
     internal int WorkUsed => used;
     internal string? Diagnostic { get; private set; }
@@ -39,6 +40,7 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
         double[]? approximateVelocity = null)
     {
         var problem = new FrozenRows(this, system, free, normals, tangents, equalities, lower);
+        Measure?.Invoke("Bilateral elimination", used);
         int[] seed = PositiveNormals(approximateImpulses, equalities);
         // These are candidate regimes only. Exact admission still checks every original row.
         // A failed or exhausted search supplies no infeasibility or nonuniqueness proof.
@@ -80,6 +82,7 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
         }
         var slidingProof = RecoverSliding(problem, sliding, coefficient, settings);
         if (slidingProof.HasValue || FoundDistinctMotion || approximateVelocity is null) { return slidingProof; }
+        Measure?.Invoke("Working sets and sliding", used);
         return VerifyComparison(problem, system, approximateVelocity, approximateImpulses, coefficient, settings);
     }
 
@@ -214,36 +217,28 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
             linearRadius = Rational.Max(linearRadius, deltaMassNorm * inverseMass[body].SqrtUpper());
             angularRadius = Rational.Max(angularRadius, deltaMassNorm * (inverse[body][0] + inverse[body][3] + inverse[body][5]).SqrtUpper());
         }
-        Rational linearTolerance = Rational.FromDouble(settings.VelocityTolerance);
-        Rational angularTolerance = Rational.FromDouble(settings.Joints.AngularConstraints.AngularVelocityTolerance);
-        if ((linearRadius + linearRadius - linearTolerance).Sign > 0 || (angularRadius + angularRadius - angularTolerance).Sign > 0)
-        { return Reject("The all-solutions velocity enclosure exceeds the specified motion tolerance."); }
         var rounded = new double[columns];
-        Rational linearPublication = default, angularPublication = default;
-        for (int i = 0; i < rounded.Length; i++)
+        double linearPublication = 0, angularPublication = 0;
+        for (int i = 0; i < columns; i += 6)
         {
-            double tolerance = (i % 6 < 3 ? settings.VelocityTolerance : settings.Joints.AngularConstraints.AngularVelocityTolerance) / 2;
-            if (!TryRound(velocity[i], tolerance / 2, out rounded[i], out Rational error))
-            { return Reject($"The verified velocity component {i} cannot be published within its rounding budget."); }
-            if (i % 6 < 3) { linearPublication = Rational.Max(linearPublication, error); }
-            else { angularPublication = Rational.Max(angularPublication, error); }
+            if (!TryPublish(velocity.AsSpan(i, 3), rounded.AsSpan(i, 3), linearRadius,
+                    settings.VelocityTolerance, out double linear)
+                || !TryPublish(velocity.AsSpan(i + 3, 3), rounded.AsSpan(i + 3, 3), angularRadius,
+                    settings.Joints.AngularConstraints.AngularVelocityTolerance, out double angular))
+            { return Reject("The rounding-inclusive velocity diameter exceeds the motion tolerance."); }
+            linearPublication = System.Math.Max(linearPublication, linear);
+            angularPublication = System.Math.Max(angularPublication, angular);
         }
-        linearRadius += linearPublication + linearPublication;
-        angularRadius += angularPublication + angularPublication;
         double[] resultant = new double[3];
         Rational resultantRadius = deltaMassNorm.IsZero ? default : totalMass.SqrtUpper() * deltaMassNorm;
-        bool measurableResultant = (resultantRadius + resultantRadius - Rational.FromDouble(settings.ImpulseTolerance)).Sign <= 0;
-        Rational resultantPublication = default;
+        var total = new Rational[3];
         for (int axis = 0; axis < 3; axis++)
         {
-            // Joint linear forces cancel by the explicit nullspace check above. Any
-            // other admissible reaction decomposition produces the same velocity.
-            Rational total = default;
             for (int body = 0; body < inverseMass.Length; body++)
-            { total += (velocity[6 * body + axis] - freeVelocity[6 * body + axis]) / inverseMass[body]; }
-            measurableResultant &= TryRound(total, settings.ImpulseTolerance / 4, out resultant[axis], out Rational error);
-            resultantPublication = Rational.Max(resultantPublication, error);
+            { total[axis] += (velocity[6 * body + axis] - freeVelocity[6 * body + axis]) / inverseMass[body]; }
         }
+        bool measurableResultant = TryPublish(total, resultant, resultantRadius,
+            settings.ImpulseTolerance, out double resultantPublication);
 
         CoulombReactionEvidence reactions = CoulombReactionEvidence.Unresolved;
         // With a zero tangential witness, changing dependent normal multipliers preserves the disk.
@@ -264,8 +259,8 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
             if (difference.All(value => value.IsZero)) { reactions = CoulombReactionEvidence.Indeterminate; break; }
         }
         return new(rounded, measurableResultant ? new(resultant[0], resultant[1], resultant[2]) : null, reactions,
-            deltaMassNorm.IsZero, linearRadius.UpperDouble(), angularRadius.UpperDouble(),
-            measurableResultant ? (resultantRadius + resultantPublication + resultantPublication).UpperDouble() : null);
+            deltaMassNorm.IsZero, linearPublication, angularPublication,
+            measurableResultant ? resultantPublication : null);
 
         CertifiedImpulseData? Reject(string reason)
         {
@@ -443,30 +438,43 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
     {
         // Publish the center of the verified root enclosure. A global hull's center
         // need not lie close to that root when several different regimes survive.
-        var output = (witness ?? velocity).Select(FrozenCoulombRoot.Middle).ToArray();
+        var output = new double[velocity.Length];
         double linearRadius = 0, angularRadius = 0;
         var resultant = new Interval[3];
         for (int i = 0; i < output.Length; i += 6)
         {
-            Interval linear = default, angular = default;
+            if (!PublishBox(velocity, witness ?? velocity, i, output, settings.VelocityTolerance, out double linear)
+                || !PublishBox(velocity, witness ?? velocity, i + 3, output,
+                    settings.Joints.AngularConstraints.AngularVelocityTolerance, out double angular)) { return null; }
             for (int axis = 0; axis < 3; axis++)
             {
-                linear += Interval.Point((velocity[i + axis] - Interval.Point(output[i + axis])).AbsoluteMaximum);
-                angular += Interval.Point((velocity[i + 3 + axis] - Interval.Point(output[i + 3 + axis])).AbsoluteMaximum);
                 resultant[axis] += (velocity[i + axis] - problem.Free[i + axis].Enclose())
                     * (Rational.One / problem.InverseMasses[i / 6]).Enclose();
             }
-            linearRadius = System.Math.Max(linearRadius, linear.High);
-            angularRadius = System.Math.Max(angularRadius, angular.High);
+            linearRadius = System.Math.Max(linearRadius, linear);
+            angularRadius = System.Math.Max(angularRadius, angular);
         }
-        if (!(linearRadius <= settings.VelocityTolerance && angularRadius <= settings.Joints.AngularConstraints.AngularVelocityTolerance))
-        { return null; }
-        var total = resultant.Select(FrozenCoulombRoot.Middle).ToArray();
-        Interval error = default;
-        for (int axis = 0; axis < 3; axis++) { error += Interval.Point((resultant[axis] - Interval.Point(total[axis])).AbsoluteMaximum); }
-        bool publishLoad = error.High <= settings.ImpulseTolerance && problem.JointsCloseExactly(verifyTranslation: true);
+        var total = new double[3];
+        bool publishLoad = PublishBox(resultant, resultant, 0, total, settings.ImpulseTolerance, out double error)
+            && problem.JointsCloseExactly(verifyTranslation: true);
         return new(output, publishLoad ? new(total[0], total[1], total[2]) : null,
-            CoulombReactionEvidence.Unresolved, unique, linearRadius, angularRadius, publishLoad ? error.High : null);
+            CoulombReactionEvidence.Unresolved, unique, linearRadius, angularRadius, publishLoad ? error : null);
+    }
+
+    private static bool PublishBox(Interval[] hull, Interval[] witness, int offset,
+        double[] output, double tolerance, out double radius)
+    {
+        var midpoint = new Rational[3];
+        Rational squared = default;
+        for (int j = 0; j < 3; j++)
+        {
+            Interval box = hull[offset + j], root = witness[offset + j];
+            midpoint[j] = (Rational.FromDouble(root.Low) + Rational.FromDouble(root.High)) / Two;
+            Rational error = Rational.Max((Rational.FromDouble(box.Low) - midpoint[j]).Abs(),
+                (Rational.FromDouble(box.High) - midpoint[j]).Abs());
+            squared += error * error;
+        }
+        return TryPublish(midpoint, output.AsSpan(offset, 3), squared.SqrtUpper(), tolerance, out radius);
     }
 
     // Eliminate the bilateral rows exactly once. Projected responses are cached only for
@@ -775,7 +783,7 @@ internal sealed partial class ExactCoulombCertificate(int workLimit)
         return rows;
     }
 
-    private readonly struct Rational
+    internal readonly struct Rational
     {
         private readonly BigInteger numerator;
         private readonly BigInteger denominator;

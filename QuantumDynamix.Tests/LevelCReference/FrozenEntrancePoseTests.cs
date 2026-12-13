@@ -41,6 +41,11 @@ public sealed class FrozenEntrancePoseTests
         { writer.Write(value); }
 
         string digest = Convert.ToHexString(SHA256.HashData(stream.ToArray())).ToLowerInvariant();
+        // These hashes identify the M4.S.1 geometry revision. Archived B2 inputs
+        // have separate hashes and are replayed directly from their captures.
+        Assert.AreEqual(eccentric
+            ? "91cb468405dbbc96191b00a44da38c4bb2f58d4c5b8997c4c700ad524e424f34"
+            : "f4cd45eebc6fd8221f36cdfe318b34dab9e87047a350e3e95191cc5ef4de754a", digest);
         // The existing entrance check uses this rail-center datum for both payloads.
         var datum = new Vector3d(state.Bodies[0].Pose.Position.X, 0, 0);
         var report = new

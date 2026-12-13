@@ -201,7 +201,7 @@ internal sealed partial class ExactCoulombCertificate
         return squared;
     }
 
-    private static bool TryPublish(ReadOnlySpan<Rational> exact, Span<double> rounded, Rational radius,
+    internal static bool TryPublish(ReadOnlySpan<Rational> exact, Span<double> rounded, Rational radius,
         double tolerance, out double publishedRadius)
     {
         publishedRadius = 0;
@@ -213,7 +213,7 @@ internal sealed partial class ExactCoulombCertificate
         Rational enclosure = radius + RoundingNorm(exact, rounded);
         if ((Two * enclosure - Rational.FromDouble(tolerance)).Sign > 0) { return false; }
         publishedRadius = enclosure.UpperDouble();
-        return true;
+        return publishedRadius <= tolerance / 2;
     }
 
     private static Rational RoundingNorm(ReadOnlySpan<Rational> exact, ReadOnlySpan<double> rounded)
