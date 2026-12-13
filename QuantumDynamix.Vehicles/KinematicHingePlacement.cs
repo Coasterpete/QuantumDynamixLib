@@ -26,6 +26,33 @@ public readonly record struct KinematicHingeResult(ArticulatedPlacementStatus St
 /// or loop closure needs a coupled fit with all incident pivots included.</remarks>
 public static class KinematicHingePlacement
 {
+    // Two known spherical pins (for example the preceding and following
+    // bogie centres) leave only roll about the joining chord. The authored
+    // frames define zero roll. Their +X axes must point to the second pin.
+    // Include both attachments in final world-space admission, even though
+    // the optimizer needs only the remaining off-axis guides.
+    internal static KinematicHingeResult FitBetweenPins(RigidPose3d worldPin, RigidPose3d localPin,
+        KinematicGuideTarget secondPin, IReadOnlyList<KinematicGuideTarget> guides,
+        double minimum, double maximum, double seed, double tolerance, CancellationToken token = default)
+    {
+        if (!double.IsFinite(tolerance) || tolerance <= 0) { throw new ArgumentOutOfRangeException(nameof(tolerance)); }
+        if (token.IsCancellationRequested) { return new(ArticulatedPlacementStatus.Cancelled, null, null, null, 0); }
+        Vector3d local = localPin.InverseTransformPoint(secondPin.ChildLocalPoint);
+        Vector3d world = worldPin.InverseTransformPoint(secondPin.WorldPoint);
+        if (local.Length <= tolerance || world.Length <= tolerance)
+        { return new(ArticulatedPlacementStatus.Ambiguous, null, null, null, 0); }
+        if (local.X <= 0 || world.X <= 0 || System.Math.Abs(local.Length - world.Length) > tolerance
+            || new Vector3d(0, local.Y, local.Z).Length > tolerance
+            || new Vector3d(0, world.Y, world.Z).Length > tolerance)
+        { return new(ArticulatedPlacementStatus.Unresolved, null, null, null, 0); }
+
+        var fitted = Fit(worldPin, localPin, guides, minimum, maximum, seed, tolerance, cancellationToken: token);
+        if (fitted.ChildWorldPose is not { } pose) { return fitted; }
+        double error = (pose.TransformPoint(secondPin.ChildLocalPoint) - secondPin.WorldPoint).Length;
+        if (error > tolerance) { return new(ArticulatedPlacementStatus.Unresolved, null, null, error, fitted.Evaluations); }
+        return fitted with { MaximumGuideResidualMetres = System.Math.Max(error, fitted.MaximumGuideResidualMetres!.Value) };
+    }
+
     /// <summary>Fits one angle within the supplied mechanical limits, keeping the pivot and hinge axis closed.</summary>
     /// <param name="parentWorldAttachment">Parent pivot and zero-angle frame in world coordinates.</param>
     /// <param name="childLocalAttachment">Child pivot and zero-angle frame in child coordinates.</param>

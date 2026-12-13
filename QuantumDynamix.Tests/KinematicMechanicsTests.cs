@@ -14,6 +14,35 @@ namespace QuantumDynamix.Tests;
 public sealed class KinematicMechanicsTests
 {
     [TestMethod]
+    public void SharedPinClosesBothCarsWithIndependentRollAndRejectsSpacingError()
+    {
+        var turn = Quaterniond.FromAxisAngle(Vector3d.UnitZ, .4);
+        var shared = new Vector3d(3, 2, 1);
+        var local = new RigidPose3d(new(-1.8, 0, .25), Quaterniond.Identity);
+        var other = new Vector3d(1.8, 0, .25);
+        foreach (int side in new[] { -1, 1 })
+        {
+            var axis = turn.Rotate(Vector3d.UnitX);
+            var world = new RigidPose3d(side < 0 ? shared - 3.6 * axis : shared, turn);
+            var pin = new KinematicGuideTarget(other, side < 0 ? shared : shared + 3.6 * axis);
+            const double tilt = .2;
+            var guide = new KinematicGuideTarget(local.Position + Vector3d.UnitY,
+                world.TransformPoint(new(0, Bcl.Cos(tilt), side * Bcl.Sin(tilt))));
+            KinematicHingeResult Place(KinematicGuideTarget second, CancellationToken token = default) =>
+                KinematicHingePlacement.FitBetweenPins(world, local, second, [guide], -.5, .5, 0, 1e-8, token);
+            var result = Place(pin);
+            Assert.AreEqual(ArticulatedPlacementStatus.Complete, result.Status);
+            var pose = result.ChildWorldPose!.Value;
+            TestMath.Near(world.Position, pose.TransformPoint(local.Position), 1e-12);
+            TestMath.Near(pin.WorldPoint, pose.TransformPoint(other), 1e-12);
+            Assert.AreEqual(side * tilt, result.AngleRadians!.Value, 1e-8);
+            Assert.IsNull(Place(pin with { WorldPoint = pin.WorldPoint + axis * .001 }).ChildWorldPose);
+            Assert.AreEqual(ArticulatedPlacementStatus.Cancelled, Place(pin, new(true)).Status);
+            Assert.AreEqual(ArticulatedPlacementStatus.Ambiguous, Place(new(local.Position, shared)).Status);
+        }
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void OffCentreSaddleHingePreservesPivotAxisAndDimensions(bool rear)
