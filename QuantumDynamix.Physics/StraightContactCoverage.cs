@@ -46,57 +46,9 @@ internal static class StraightContactCoverage
             if (owner is null) { return null; }
             Interval gap = Around(b.Gap, b.PositionError), speed = Around(b.NormalSpeed, b.SpeedError);
             Interval acceleration = Around(b.Acceleration, b.AccelerationError);
-            Interval At(Interval t) => gap + t * (speed + Interval.Half * t * acceleration);
-            Interval sweep = At(time), rates = speed + time * acceleration;
-            if (!sweep.IsFinite || !rates.IsFinite || gap.Low < 0) { return null; }
-            if (sweep.Low > 0) { continue; }
-            bool touching = gap == default;
-            if (touching && speed == default && acceleration == default) { continue; }
-            if (touching && (rates.Low > 0 || speed == default && acceleration.Low > 0))
-            {
-                changes.Add((b, new(b.Wheel, b.Rail, b.Material, owner.Value, false, 0, 0, speed.Low, speed.High)));
-                continue;
-            }
-            if (touching && speed.High < 0)
-            {
-                changes.Add((b, new(b.Wheel, b.Rail, b.Material, owner.Value, true, 0, 0, speed.Low, speed.High)));
-                continue;
-            }
-            if (!(gap.Low > 0)) { return null; }
-            double horizon = seconds;
-            if (!(rates.High < 0 || speed == default && acceleration.High < 0))
-            {
-                // A convex gap can close and reopen between two clear endpoints.
-                // Stop on the descending limb before every possible vertex.
-                if (!(speed.High < 0 && acceleration.Low > 0)) { return null; }
-                Interval vertex = (default(Interval) - speed).DividePositive(acceleration);
-                if (At(vertex).Low > 0) { continue; }
-                horizon = System.Math.Min(seconds, vertex.Low);
-                if (!(horizon > 0)) { return null; }
-            }
-            Interval end = At(Interval.Point(horizon));
-            if (end.Low > 0 && horizon == seconds) { continue; }
-            if (!(end.High < 0)) { return null; }
-            // Separate bisections for the earliest possible and latest possible
-            // zero. An uncertain midpoint is never assigned a definite sign.
-            double low = 0, high = horizon;
-            for (int side = 0; side < 2; side++)
-            {
-                double l = 0, h = horizon;
-                while ((Interval.Point(h) - Interval.Point(l)).High > timeTolerance / 4)
-                {
-                    if (--budget < 0) { return null; }
-                    double mid = l + (h - l) / 2;
-                    if (!(l < mid && mid < h)) { return null; }
-                    Interval value = At(Interval.Point(mid));
-                    if (side == 0 ? value.Low > 0 : value.High >= 0) { l = mid; }
-                    else { h = mid; }
-                }
-                if (side == 0) { low = l; } else { high = h; }
-            }
-            Interval rate = speed + new Interval(low, high) * acceleration;
-            if ((Interval.Point(high) - Interval.Point(low)).High > timeTolerance || !(rate.High < 0)) { return null; }
-            changes.Add((b, new(b.Wheel, b.Rail, b.Material, owner.Value, true, low, high, rate.Low, rate.High)));
+            if (!TryFirstRoot(b.Wheel, b.Rail, b.Material, owner.Value, gap, speed, acceleration,
+                seconds, timeTolerance, ref budget, out var change)) { return null; }
+            if (change is { } hit) { changes.Add((b, hit)); }
         }
         if (changes.Count == 0) { return []; }
         var first = changes.MinBy(x => x.Event.Earliest);
@@ -114,5 +66,67 @@ internal static class StraightContactCoverage
             x.PositionError == 0 && x.SpeedError == 0 && x.AccelerationError == 0
             && y.PositionError == 0 && y.SpeedError == 0 && y.AccelerationError == 0
             && x.Gap == y.Gap && x.NormalSpeed == y.NormalSpeed && x.Acceleration == y.Acceleration;
+    }
+
+    // Isolate the first descending zero of a quadratic with enclosed coefficients.
+    // The caller supplies the physical units of the polynomial and its rate.
+    internal static bool TryFirstRoot(int wheel, int rail, int material, int owner,
+        Interval gap, Interval speed, Interval acceleration, double seconds, double timeTolerance,
+        ref int budget, out Change? change)
+    {
+        change = null;
+        Interval time = new(0, seconds);
+        Interval At(Interval t) => gap + t * (speed + Interval.Half * t * acceleration);
+        Interval sweep = At(time), rates = speed + time * acceleration;
+        if (!sweep.IsFinite || !rates.IsFinite || gap.Low < 0) { return false; }
+        if (sweep.Low > 0) { return true; }
+        bool touching = gap == default;
+        if (touching && speed == default && acceleration == default) { return true; }
+        if (touching && (rates.Low > 0 || speed == default && acceleration.Low > 0))
+        {
+            change = new(wheel, rail, material, owner, false, 0, 0, speed.Low, speed.High);
+            return true;
+        }
+        if (touching && speed.High < 0)
+        {
+            change = new(wheel, rail, material, owner, true, 0, 0, speed.Low, speed.High);
+            return true;
+        }
+        if (!(gap.Low > 0)) { return false; }
+        double horizon = seconds;
+        if (!(rates.High < 0 || speed == default && acceleration.High < 0))
+        {
+            // A convex gap can close and reopen between two clear endpoints.
+            // Stop on the descending limb before every possible vertex.
+            if (!(speed.High < 0 && acceleration.Low > 0)) { return false; }
+            Interval vertex = (default(Interval) - speed).DividePositive(acceleration);
+            if (At(vertex).Low > 0) { return true; }
+            horizon = System.Math.Min(seconds, vertex.Low);
+            if (!(horizon > 0)) { return false; }
+        }
+        Interval end = At(Interval.Point(horizon));
+        if (end.Low > 0 && horizon == seconds) { return true; }
+        if (!(end.High < 0)) { return false; }
+        // Separate bisections for the earliest possible and latest possible
+        // zero. An uncertain midpoint is never assigned a definite sign.
+        double low = 0, high = horizon;
+        for (int side = 0; side < 2; side++)
+        {
+            double l = 0, h = horizon;
+            while ((Interval.Point(h) - Interval.Point(l)).High > timeTolerance / 4)
+            {
+                if (--budget < 0) { return false; }
+                double mid = l + (h - l) / 2;
+                if (!(l < mid && mid < h)) { return false; }
+                Interval value = At(Interval.Point(mid));
+                if (side == 0 ? value.Low > 0 : value.High >= 0) { l = mid; }
+                else { h = mid; }
+            }
+            if (side == 0) { low = l; } else { high = h; }
+        }
+        Interval rate = speed + new Interval(low, high) * acceleration;
+        if ((Interval.Point(high) - Interval.Point(low)).High > timeTolerance || !(rate.High < 0)) { return false; }
+        change = new(wheel, rail, material, owner, true, low, high, rate.Low, rate.High);
+        return true;
     }
 }
