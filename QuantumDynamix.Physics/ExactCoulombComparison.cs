@@ -104,6 +104,8 @@ internal sealed partial class ExactCoulombCertificate
         }
         Rational impulseRadius = radius * totalMass.SqrtUpper();
         Diagnostic = FormattableString.Invariant($"Strict comparison proves frozen feasibility and zero impulse on {count - potentiallyActive.Count} of {count} contacts. Upper radii before publication rounding: linear {linearRadius.UpperDouble():R} m/s, angular {angularRadius.UpperDouble():R} rad/s, linear impulse {impulseRadius.UpperDouble():R} N·s.");
+        Rational[]? velocityShift = null;
+        var exactImpulse = new Rational[3];
         if (potentiallyActive.Count > 0 && (Two * impulseRadius - Rational.FromDouble(settings.ImpulseTolerance)).Sign > 0)
         {
             try
@@ -111,17 +113,30 @@ internal sealed partial class ExactCoulombCertificate
                 var refinement = RefineComparison(problem, center, potentiallyActive, trialImpulses, mu, normalCap, radius, residual);
                 if (refinement is { } refined)
                 {
-                    linearRadius = Minimum(linearRadius, refined.Linear);
-                    angularRadius = Minimum(angularRadius, refined.Angular);
-                    impulseRadius = Minimum(impulseRadius, refined.Impulse);
+                    if (refined.VelocityShift is null)
+                    {
+                        linearRadius = Minimum(linearRadius, refined.Linear);
+                        angularRadius = Minimum(angularRadius, refined.Angular);
+                    }
+                    else if ((refined.Linear - linearRadius).Sign <= 0 && (refined.Angular - angularRadius).Sign <= 0)
+                    {
+                        velocityShift = refined.VelocityShift;
+                        linearRadius = refined.Linear;
+                        angularRadius = refined.Angular;
+                    }
+                    if ((refined.Impulse - impulseRadius).Sign < 0)
+                    {
+                        impulseRadius = refined.Impulse;
+                        exactImpulse = refined.Shift;
+                    }
                     Diagnostic += FormattableString.Invariant($" Sign-compatible bounds across {refined.Bases} comparison bases: linear {linearRadius.UpperDouble():R} m/s, angular {angularRadius.UpperDouble():R} rad/s, linear impulse {impulseRadius.UpperDouble():R} N·s.");
                 }
             }
             catch (Exception error) when (error is ArithmeticException or CertificateWorkException)
             { Diagnostic += $" Comparison refinement unresolved: {error.Message}"; }
         }
+        if (velocityShift is not null) { Add(center, velocityShift, Rational.One); }
         var velocity = new double[center.Length];
-        var exactImpulse = new Rational[3];
         var publishedImpulse = new double[3];
         for (int i = 0; i < problem.InverseMasses.Length; i++)
         {

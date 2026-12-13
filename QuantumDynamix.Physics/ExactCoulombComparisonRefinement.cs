@@ -9,7 +9,7 @@ internal sealed partial class ExactCoulombCertificate
 {
     // B2: replace almost-dependent projected rows by proposed comparison rows.
     // Exact residual norms retain every original row in slack, slip and momentum.
-    private (Rational Linear, Rational Angular, Rational Impulse, int Bases)? RefineComparison(
+    private (Rational Linear, Rational Angular, Rational Impulse, int Bases, Rational[] Shift, Rational[]? VelocityShift)? RefineComparison(
         FrozenRows problem, Rational[] center, List<int> contacts, double[] trialImpulse, Rational mu,
         Rational cap, Rational preliminaryRadius, Rational preliminaryResidual)
     {
@@ -176,11 +176,33 @@ internal sealed partial class ExactCoulombCertificate
         if (independent == 0) { return null; }
 
         Measure?.Invoke("Comparison basis bounds", WorkUsed);
-        stage = "velocity enclosure";
         // x is in the mass ball about q0/4 of radius 3*||q0||/4 + defect.
         // Project its center and residual onto each published observable.
         Rational quarter = Rational.FromDouble(0.25);
         Rational ball = Rational.FromDouble(qRadius) * Rational.FromDouble(0.75) + defect;
+        stage = "impulse contraction";
+        var (box, coordinates) = RefineComparisonImpulse(problem, center, rows, count, indices, gram, coefficients, tails,
+            inverse, inverseBounds, zHull, quarter, ball, Minimum(preliminaryRadius, Rational.FromDouble(qRadius) + defect), cap, mu);
+        Measure?.Invoke("Impulse contraction", WorkUsed);
+        var shift = new Rational[3];
+        Rational impulse = VectorNorm(box);
+        bool project = count == 12 && rank == 27;
+        if (project)
+        {
+            // Orthogonal to the selected span only the original-row tails
+            // and the seed residual remain. Their mass norm is <= defect.
+            zHull = coordinates;
+            ball = defect;
+            quarter = Rational.One;
+            for (int j = 0; j < 3; j++)
+            {
+                double middle = FrozenCoulombRoot.Middle(box[j]);
+                shift[j] = Rational.FromDouble(middle);
+                box[j] -= Interval.Point(middle);
+            }
+            impulse = VectorNorm(box);
+        }
+        stage = "velocity enclosure";
         var displaced = new Interval[center.Length];
         Charge((long)center.Length * rank * (rank + 1));
         var responseColumn = new Interval[rank];
@@ -192,6 +214,18 @@ internal sealed partial class ExactCoulombCertificate
                 Interval observable = default;
                 for (int l = 0; l < rank; l++) { observable += responseColumn[l] * inverseBounds[l][j]; }
                 displaced[i] += observable * zHull[j];
+            }
+        }
+        Rational[]? velocityShift = null;
+        if (project)
+        {
+            Charge(displaced.Length);
+            velocityShift = new Rational[displaced.Length];
+            for (int j = 0; j < displaced.Length; j++)
+            {
+                double mid = FrozenCoulombRoot.Middle(displaced[j]);
+                velocityShift[j] = Rational.FromDouble(mid);
+                displaced[j] -= Interval.Point(mid);
             }
         }
         // Restricting to the bilateral nullspace cannot increase a dual
@@ -217,11 +251,8 @@ internal sealed partial class ExactCoulombCertificate
                 quarter * VectorNorm(displaced.AsSpan(6 * i + 3, 3)) + ball * angularNorm);
         }
         Measure?.Invoke("Velocity bounds", WorkUsed);
-        stage = "impulse contraction";
-        Rational impulse = RefineComparisonImpulse(problem, center, rows, count, indices, gram, coefficients, tails,
-            inverse, inverseBounds, zHull, quarter, ball, Minimum(preliminaryRadius, Rational.FromDouble(qRadius) + defect), cap, mu);
-        Measure?.Invoke("Impulse contraction", WorkUsed);
-        return (linear, angular, Minimum(impulse, (Rational.FromDouble(qRadius) + defect) * totalMass.SqrtUpper()), tested);
+        if (!project) { impulse = Minimum(impulse, (Rational.FromDouble(qRadius) + defect) * totalMass.SqrtUpper()); }
+        return (linear, angular, impulse, tested, shift, velocityShift);
     }
 
     private double ComparisonBoxRadius((int Index, Interval Value)[][] columns, Interval[] rhs, Interval[][] metric)
@@ -270,7 +301,7 @@ internal sealed partial class ExactCoulombCertificate
     // Project the observable onto the comparison span. In its orthogonal
     // remainder, momentum contains only the exact centre defect and row tails.
     // Independent tangent coordinates also admit the B2.1 force/slip contraction.
-    private Rational RefineComparisonImpulse(FrozenRows problem, Rational[] center, int[] rows, int count,
+    private (Interval[] Impulse, Interval[] Coordinates) RefineComparisonImpulse(FrozenRows problem, Rational[] center, int[] rows, int count,
         int[] basis, Rational[][] gram, Rational[][] coefficients, Rational[] tails, Rational[][] inverse,
         Interval[][] inverseBounds, Interval[] q0, Rational quarter, Rational ball, Rational motion, Rational cap, Rational mu)
     {
@@ -294,7 +325,8 @@ internal sealed partial class ExactCoulombCertificate
             singleTangents.Add((j, Expand((-problem.At(rows[row], center)).Enclose(), tails[row] * motion),
                 Expand(Dot(direction, centerCoordinates).Enclose(), error)));
         }
-        if (count == 8 && rank == 16)
+        var bands = new List<AxleBand>();
+        if ((count, rank) is (8, 16) or (12, 27))
         {
             // Coefficients of actual contact forces in the comparison basis:
             // G^-1 (z + centerCoordinates), less original-row remainder forces.
@@ -310,13 +342,17 @@ internal sealed partial class ExactCoulombCertificate
             var zeros = Enumerable.Range(0, n).Select(i => Expand(
                 ((i < count ? problem.Target[rows[i]] : default) - problem.At(rows[i], center)).Enclose(),
                 tails[i] * motion)).ToArray();
-            if (ContractPairs(coefficients, momentum, zeros, mu.Enclose()) is { } contracted)
+            var contraction = count == 8 ? ContractPairs(coefficients, momentum, zeros, mu.Enclose())
+                : ContractCarriers(coefficients, momentum, zeros, mu.Enclose(), bands);
+            if (contraction is null) { bands.Clear(); }
+            if (contraction is { } contracted)
             {
                 for (int j = 0; j < rank; j++) { coordinates[j] = IntersectBounds(coordinates[j], contracted[j]); }
             }
         }
-        for (int sweep = 0; sweep < 2; sweep++)
+        for (int sweep = 0; sweep < (count == 12 ? 8 : 2); sweep++)
         {
+            Charge((long)rank * singleTangents.Count);
             var tightened = (Interval[])coordinates.Clone();
             foreach (var (coordinate, zeroSlip, momentumOffset) in singleTangents)
             {
@@ -353,11 +389,23 @@ internal sealed partial class ExactCoulombCertificate
                 rawProjection[i] - Dot(inSpan, gramColumns[i])).ToArray();
             Interval observed = Expand((Dot(inSpan, centerCoordinates) - centerMomentum).Enclose(),
                 ContactForceRadius(remainderProjection));
-            for (int j = 0; j < rank; j++) { observed += inSpan[j].Enclose() * coordinates[j]; }
+            var weight = inSpan.Select(x => x.Enclose()).ToArray();
+            foreach (var band in bands)
+            {
+                Charge(12);
+                int l = band.Left, r = band.Right;
+                Interval left = weight[l] * band.LeftLoaded + weight[r] * coordinates[r];
+                Interval right = weight[l] * coordinates[l] + weight[r] * band.RightLoaded;
+                Interval either = new(System.Math.Min(left.Low, right.Low), System.Math.Max(left.High, right.High));
+                observed += IntersectBounds(either, weight[l] * coordinates[l] + weight[r] * coordinates[r]);
+                // Invertibility of the transform precludes a repeated unit spin row.
+                weight[l] = weight[r] = default;
+            }
+            for (int j = 0; j < rank; j++) { observed += weight[j] * coordinates[j]; }
             impulse[axis] = observed;
             for (int i = axis; i < translation.Length; i += 6) { translation[i] = default; }
         }
-        return VectorNorm(impulse);
+        return (impulse, coordinates);
 
         Rational ContactForceRadius(Rational[] projections)
         {

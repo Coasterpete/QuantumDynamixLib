@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using QuantumDynamix.Mathematics;
 
 namespace QuantumDynamix.Physics;
@@ -10,6 +11,80 @@ internal sealed partial class ExactCoulombCertificate
     {
         Interval result = new(System.Math.Max(a.Low, b.Low), System.Math.Min(a.High, b.High));
         return result.IsFinite ? result : throw new ArithmeticException("Inconsistent comparison coordinate bounds.");
+    }
+
+    private readonly record struct AxleBand(int Left, int Right, Interval LeftLoaded, Interval RightLoaded);
+
+    // Independent two-axle carriers. A shared lateral coordinate identifies
+    // an axle. Equal half-differences identify the two axles on a rigid roll.
+    // The exact inverse checks independence, including every spin coordinate.
+    private Interval[]? ContractCarriers(Rational[][] c, Interval[] momentum, Interval[] zeros, Interval mu,
+        List<AxleBand> bands)
+    {
+        const int count = 12, rank = 27;
+        Charge(4L * rank * rank * rank);
+        var pairs = Enumerable.Range(0, count).GroupBy(i => Array.FindIndex(c, count, 2 * count,
+            row => SameRow(row, c[count + 2 * i]))).Select(g => g.ToArray()).ToArray();
+        if (pairs.Length != 6 || pairs.Any(p => p.Length != 2)) { return null; }
+        Rational[] Combine(int[] p, int sign) => c[p[1]].Zip(c[p[0]],
+            (a, b) => (a + Rational.FromDouble(sign) * b) / Two).ToArray();
+        var roll = pairs.Select(p => Combine(p, -1)).ToArray();
+        var groups = Enumerable.Range(0, 6).GroupBy(i => Array.FindIndex(roll,
+            r => SameRow(r, roll[i]))).Select(g => g.ToArray()).ToArray();
+        if (groups.Length != 3 || groups.Any(g => g.Length != 2)) { return null; }
+        // y = six axle means, three rolls, six lateral slips, twelve longitudinal slips.
+        var transform = pairs.Select(p => Combine(p, 1)).Concat(groups.Select(g => roll[g[0]]))
+            .Concat(pairs.Select(p => c[count + 2 * p[0]]))
+            .Concat(Enumerable.Range(0, count).Select(i => c[count + 2 * i + 1]))
+            .Select(r => r.ToArray()).ToArray();
+        if (InvertComparisonBasis(transform) is not { } map) { return null; }
+        var k = new Interval[rank];
+        var y = new Interval[rank];
+        for (int i = 0; i < rank; i++)
+        for (int j = 0; j < rank; j++) { k[i] += map[j][i].Enclose() * momentum[j]; }
+        for (int g = 0; g < groups.Length; g++)
+        {
+            int a = groups[g][0], b = groups[g][1];
+            // Both sides must carry load. Roll outside the threshold hull
+            // would leave one entire side strictly clear by complementarity.
+            if (!(k[6 + g].AbsoluteMaximum < (k[a] + k[b]).Low)) { return null; }
+            Interval Threshold(int i) => Interval.Half * (zeros[pairs[i][1]] - zeros[pairs[i][0]]);
+            Interval tilt = y[6 + g] = Hull(Threshold(a), Threshold(b));
+            foreach (int i in groups[g])
+            {
+                int l = pairs[i][0], r = pairs[i][1];
+                Interval drag = Interval.Point(k[15 + l].AbsoluteMaximum) + Interval.Point(k[15 + r].AbsoluteMaximum);
+                // Outside the lateral band all loaded wheels slide with
+                // the same lateral sign. Disk saturation contradicts k.
+                if (!(k[i].Low > 0 && k[9 + i].AbsoluteMaximum < (mu * k[i] - drag).Low)) { return null; }
+                Interval left = zeros[l] + tilt, right = zeros[r] - tilt;
+                y[i] = new(System.Math.Max(left.Low, right.Low), System.Math.Max(left.High, right.High));
+                Interval lateral = y[9 + i] = Hull(zeros[count + 2 * l], zeros[count + 2 * r]);
+                // At least one wheel carries >= half the axle load. If its longitudinal
+                // force is below mu*P/4, Coulomb sliding requires |sLong| <= |sLat|.
+                // Sticking also satisfies this. Retain both possible load assignments.
+                int Spin(int wheel) => Array.FindIndex(c[count + 2 * wheel + 1], x => !x.IsZero);
+                int u = Spin(l), v = Spin(r);
+                if (u >= 0 && v >= 0 && SameRow(c[count + 2 * l + 1], Unit(rank, u))
+                    && SameRow(c[count + 2 * r + 1], Unit(rank, v))
+                    && drag.High < (Interval.Half * Interval.Half * mu * k[i]).Low)
+                {
+                    double width = (lateral - lateral).High;
+                    Interval Loaded(int wheel) => zeros[count + 2 * wheel + 1] + new Interval(-width, width);
+                    bands.Add(new(u, v, Loaded(l), Loaded(r)));
+                }
+            }
+        }
+        var result = new Interval[rank];
+        for (int i = 0; i < rank; i++)
+        {
+            if (map[i].Skip(15).Any(x => !x.IsZero))
+            { result[i] = new(double.NegativeInfinity, double.PositiveInfinity); continue; }
+            for (int j = 0; j < 15; j++) { result[i] += map[i][j].Enclose() * y[j]; }
+        }
+        return result;
+
+        static Interval Hull(Interval x, Interval y) => new(System.Math.Min(x.Low, y.Low), System.Math.Max(x.High, y.High));
     }
 
     // Discover four pairs by identical comparison slip rows. Try both ends of

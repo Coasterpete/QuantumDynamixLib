@@ -139,7 +139,7 @@ public sealed class BetaContactEntranceTests
     private void MeasureAdditionalEntrances(bool eccentric)
     {
         foreach (bool shared in new[] { false, true })
-        foreach (double h in shared ? new[] { .001 } : new[] { .0005, .00025 })
+        foreach (double h in shared ? eccentric ? new[] { .001 } : new[] { .001, .0005, .00025 } : new[] { .0005, .00025 })
         {
             if (!shared && Environment.GetEnvironmentVariable("QD_ENTRANCE_SWEEP") == "shared") { continue; }
             var (system, state) = Entrance(eccentric, shared);
@@ -150,7 +150,7 @@ public sealed class BetaContactEntranceTests
             var result = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, state, 0, h, (_, _) => gravity,
                 settings, new(.20), 5_000_000);
             TestContext.WriteLine($"eccentric={eccentric} shared={shared} h={h} {result.Status} work={result.VerificationWorkUsed} radii={result.MaximumLinearVelocityDeviation:R}/{result.MaximumAngularVelocityDeviation:R}/{result.WorldContactImpulseUncertainty:R} ms={System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds} bytes={GC.GetAllocatedBytesForCurrentThread()-bytes} gc={GC.CollectionCount(0)-g0}/{GC.CollectionCount(1)-g1}/{GC.CollectionCount(2)-g2} peak={System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64} {result.Diagnostic}");
-            if (shared && result.Status == CoulombImpulseStatus.UnresolvedMotion)
+            if (shared && eccentric && result.Status == CoulombImpulseStatus.UnresolvedMotion)
             {
                 StringAssert.Contains(result.Diagnostic!, "zero impulse on 24 of 36 contacts");
                 StringAssert.Contains(result.Diagnostic!, "220 comparison bases");
@@ -158,9 +158,46 @@ public sealed class BetaContactEntranceTests
                 Assert.IsNull(result.WorldContactImpulse);
                 continue;
             }
-            Assert.AreEqual(CoulombImpulseStatus.BoundedMotion, result.Status);
+            Assert.AreEqual(CoulombImpulseStatus.BoundedMotion, result.Status, result.Diagnostic);
+            Assert.AreEqual(CoulombReactionEvidence.Unresolved, result.ReactionEvidence);
+            Assert.IsTrue(2 * result.MaximumLinearVelocityDeviation <= settings.VelocityTolerance);
+            Assert.IsTrue(2 * result.MaximumAngularVelocityDeviation <= settings.Joints.AngularConstraints.AngularVelocityTolerance);
+            Assert.IsTrue(2 * result.WorldContactImpulseUncertainty <= settings.ImpulseTolerance);
+            Assert.IsTrue(result.VerificationWorkUsed <= 5_000_000);
+            if (!shared || !eccentric)
+            {
+                foreach (var body in result.PostImpulseVelocityState!.Bodies) { TestMath.Near(Speed, body.LinearVelocity, 1e-7); }
+            }
             TestMath.Near(new(0, 0, gravity.Sum(x => -x.Force.Z) * h), result.WorldContactImpulse!.Value, 1e-7);
         }
+    }
+
+    [TestMethod]
+    [DataRow(.001)]
+    [DataRow(.0005)]
+    [DataRow(.00025)]
+    public void SharedBogieFreeRollBalancesMomentum(double h)
+    {
+        var (system, state) = Entrance(true, shared: true);
+        var settings = new ContactSolverSettings(0.02, 0.1, 1e-5, 1e-5, geometry: new(positionTolerance: 1e-10));
+        var gravity = system.Dynamics.Bodies.Select(b => new RigidBodyLoads(new(0, 0, -9.81 * b.Mass), default)).ToArray();
+        var result = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, state, 0, h, (_, _) => gravity,
+            settings, new(.20), 5_000_000);
+        TestContext.WriteLine($"Free roll h={h} work={result.VerificationWorkUsed} radii={result.MaximumLinearVelocityDeviation:R}/{result.MaximumAngularVelocityDeviation:R}/{result.WorldContactImpulseUncertainty:R} impulse={result.WorldContactImpulse}");
+        Assert.AreEqual(CoulombImpulseStatus.BoundedMotion, result.Status, result.Diagnostic);
+        Assert.AreEqual(CoulombReactionEvidence.Unresolved, result.ReactionEvidence);
+        Assert.IsTrue(2 * result.MaximumLinearVelocityDeviation <= settings.VelocityTolerance);
+        Assert.IsTrue(2 * result.MaximumAngularVelocityDeviation <= settings.Joints.AngularConstraints.AngularVelocityTolerance);
+        Assert.IsTrue(2 * result.WorldContactImpulseUncertainty <= settings.ImpulseTolerance);
+        // Independent parallel-axis sum about the two pins. The passengers
+        // are at pin height, the empty car COM is 0.25 m below the axis.
+        double inertia = 100 + 460 * .25 * .25 + 300 * .4 * .4;
+        double omega = -28 * 9.81 * h / inertia;
+        var bodies = result.PostImpulseVelocityState!.Bodies;
+        TestMath.Near(new(omega, 0, 0), bodies[0].WorldAngularVelocity, 1e-7);
+        TestMath.Near(Speed + new Vector3d(0, 115, 28) * (omega / 760), bodies[0].LinearVelocity, 1e-7);
+        for (int i = 1; i < bodies.Count; i++) { TestMath.Near(Speed, bodies[i].LinearVelocity, 1e-7); }
+        TestMath.Near(new(0, 115 * omega, 2228 * 9.81 * h + 28 * omega), result.WorldContactImpulse!.Value, 1e-7);
     }
 
     internal static (WheelRailContactSystem System, MultibodyState State) Entrance(bool eccentric, bool shared = false)
