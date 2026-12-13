@@ -11,6 +11,7 @@ public readonly record struct RigidBodyLoads(Vector3d Force, Vector3d Torque)
         Vector3d force, Vector3d worldPoint, Vector3d worldCenterOfMass) =>
         new(force, Vector3d.Cross(worldPoint - worldCenterOfMass, force));
 
+    /// <summary>Adds corresponding components.</summary>
     public static RigidBodyLoads operator +(RigidBodyLoads left, RigidBodyLoads right) =>
         new(left.Force + right.Force, left.Torque + right.Torque);
 }

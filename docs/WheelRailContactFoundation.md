@@ -160,15 +160,14 @@ velocities u, the coupled solve is
 ```text
 u_free = u_start + h*a_free
 M*(u_end-u_free) = J_b^T*p_b + N^T*p_n
-J_b*u_end = -C_b/h
+J_b*u_end = -C_b/h - h*b_b
 w = N*u_end + gap/h
 p_n >= 0, w >= 0, p_n*w = 0           // componentwise
 ```
 
 `p_b` are unrestricted joint impulses and `p_n` nonnegative normal impulses.
 Spherical and hinge point impulses have units N*s; hinge couple impulses have
-units N*m*s. The original spherical target shown above is unchanged. New hinge
-rows use their analytic acceleration bias in `J_h*u_end=-C_h/h-h*b_h`; see the
+units N*m*s. Spherical and hinge rows both include the analytic acceleration bias as in M4.S.3, with hinge rows expressed in `J_h*u_end=-C_h/h-h*b_h`; see the
 revolute foundation for this first-order extension and angular tolerances.
 The contact row, using body-local arm r_local and body-to-world rotation R, is
 `[n^T, (r_local cross R^T*n)^T]`. It correctly couples world translation and body

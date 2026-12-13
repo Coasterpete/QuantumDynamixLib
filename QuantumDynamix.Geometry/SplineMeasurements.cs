@@ -51,7 +51,9 @@ public static class SplineMeasurements
     }
 
     /// <summary>Integrates curve speed in metres over an ordered parameter interval, split at authored knots.</summary>
-    /// <remarks>A jump at a full knot contributes no connecting segment.</remarks>
+    /// <remarks>A jump at a full knot contributes no connecting segment. Constant and linear spans
+    /// require no speed samples. Quadrature estimates exclude floating-point roundoff in geometric
+    /// operations. Unresolved or failed measurements return no length.</remarks>
     public static GeometryIntegral CurveLength(SplineCurve3d curve, double minimum, double maximum,
         QuadratureSettings? settings = null, CancellationToken cancellationToken = default)
     {
@@ -67,11 +69,12 @@ public static class SplineMeasurements
             for (int i = 1; i < knots.Length; i++)
             {
                 double right = knots[i];
-                var result = AdaptiveGaussKronrod.Integrate(p =>
+                void Count() => Charge(settings, cancellationToken, ref used);
+                var result = CurveLengthIntegration.Integrate(curve, knots[i - 1], right, p =>
                 {
-                    Charge(settings, cancellationToken, ref used);
+                    Count();
                     return curve.Evaluate(p, p == right ? EvaluationSide.Left : EvaluationSide.Right, 1).FirstDerivative.Length;
-                }, knots[i - 1], right, Share(settings, knots.Length - 1));
+                }, Share(settings, knots.Length - 1).Limits, charge: Count, token: cancellationToken);
                 value += result.Value;
                 error += result.EstimatedAbsoluteError;
             }

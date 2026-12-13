@@ -120,6 +120,97 @@ public static class RideOperations
         return state.Finish(RideReplayStatus.Complete, journal);
     }
 
+    // Frozen operations state for the accepted-step runner. Trials fork before applying an equal-time batch.
+    // The established Replay entry point retains its caller-ordered semantics.
+    internal sealed class PhasedState
+    {
+        private readonly ReplayState state;
+        internal double? TimeSeconds { get; }
+        internal RideReplayResult Snapshot { get; }
+
+        internal PhasedState(RideRouteGraph graph) : this(new ReplayState(graph), null, []) { }
+
+        private PhasedState(ReplayState state, double? time, List<RideEventResult> journal)
+        {
+            this.state = state;
+            TimeSeconds = time;
+            Snapshot = state.Finish(RideReplayStatus.Complete, journal);
+        }
+
+        internal PhasedState Advance(double time, IReadOnlyList<RideOperationalEvent> batch,
+            IReadOnlySet<string>? stoppedTrains = null)
+        {
+            ArgumentNullException.ThrowIfNull(batch);
+            if (!double.IsFinite(time) || time < 0 || TimeSeconds is double previous && time <= previous)
+            { throw new ArgumentOutOfRangeException(nameof(time), "Submit strictly increasing, resolved event times."); }
+            var order = new HashSet<int>();
+            var observedTrains = new HashSet<string>(StringComparer.Ordinal);
+            foreach (RideOperationalEvent item in batch)
+            {
+                if (item is null || item.TimeSeconds != time || item.Order < 0 || !order.Add(item.Order))
+                { throw new ArgumentException("Each event must have the batch time and a distinct nonnegative order.", nameof(batch)); }
+                if (item is RideLocalizationEvent { TrainId: string trainId } && !observedTrains.Add(trainId))
+                { throw new ArgumentException("Submit one accepted footprint per train at the batch time.", nameof(batch)); }
+            }
+
+            var candidate = new ReplayState(state);
+            var journal = new List<RideEventResult>(batch.Count);
+            var observations = new List<(int Index, string Train)>();
+            var queue = batch.OrderBy(Phase).ThenBy(item => item.Order).ToArray();
+            int index = 0;
+            while (index < queue.Length && Phase(queue[index]) <= 1)
+            {
+                RideOperationalEvent item = queue[index++];
+                if (item is RideLocalizationEvent observation)
+                {
+                    var result = candidate.SetLocation(observation);
+                    if (result == RideEventStatus.Applied && observation.Location is not null)
+                    { observations.Add((journal.Count, observation.TrainId)); }
+                    journal.Add(new(item, result));
+                }
+                else { journal.Add(new(item, candidate.Apply(item))); }
+            }
+            // Test observed footprints against the complete accepted set, never intermediate updates.
+            var detected = new HashSet<int>();
+            foreach (var (entry, train) in observations)
+            {
+                if (candidate.ObservedConflict(train, includeReservations: false)) { MarkConflict(entry); }
+            }
+            while (index < queue.Length && Phase(queue[index]) == 2)
+            {
+                RideOperationalEvent item = queue[index++];
+                journal.Add(new(item, candidate.ApplyProtectedRelease(item)));
+            }
+            foreach (var (entry, train) in observations)
+            {
+                if (!detected.Contains(entry) && candidate.ObservedConflict(train, includeReservations: true)) { MarkConflict(entry); }
+            }
+            while (index < queue.Length)
+            {
+                RideOperationalEvent item = queue[index++];
+                RideEventStatus status = item is RideTrackPoseEvent move
+                    ? candidate.ApplyProtectedMove(move, stoppedTrains) : candidate.Apply(item);
+                journal.Add(new(item, status));
+            }
+            return new(candidate, time, journal);
+
+            void MarkConflict(int entry)
+            {
+                detected.Add(entry);
+                journal[entry] = journal[entry] with { Status = RideEventStatus.OccupancyConflict };
+            }
+        }
+
+        private static int Phase(RideOperationalEvent item) => item switch
+        {
+            RideFaultEvent => 0,
+            RideLocalizationEvent => 1,
+            RideReservationEvent { Release: true } or RideBlockReservationEvent { Release: true } => 2,
+            RideTrackPoseEvent => 3,
+            _ => 4
+        };
+    }
+
     private sealed class ReplayState
     {
         private readonly RideRouteGraph graph;
@@ -141,6 +232,25 @@ public static class RideOperations
             locations = graph.Trains.ToDictionary(train => train.Id, _ => (RideTrainLocation?)null, StringComparer.Ordinal);
             poses = graph.MovingTracks.ToDictionary(track => track.EdgeId, track => track.InitialState, StringComparer.Ordinal);
             unknownTrains = graph.Trains.Count;
+        }
+
+        internal ReplayState(ReplayState source)
+        {
+            graph = source.graph;
+            locations = new(source.locations, StringComparer.Ordinal);
+            poses = new(source.poses, StringComparer.Ordinal);
+            reservations = new(source.reservations, StringComparer.Ordinal);
+            blockReservations = new(source.blockReservations, StringComparer.Ordinal);
+            occupants = CopySets(source.occupants);
+            trainBlocks = CopySets(source.trainBlocks);
+            arrivalTimes = new(source.arrivalTimes);
+            departed = new(source.departed);
+            dispatches = new(source.dispatches);
+            fault = source.fault;
+            unknownTrains = source.unknownTrains;
+
+            static Dictionary<string, HashSet<string>> CopySets(Dictionary<string, HashSet<string>> sets) =>
+                sets.ToDictionary(pair => pair.Key, pair => new HashSet<string>(pair.Value, StringComparer.Ordinal), StringComparer.Ordinal);
         }
 
         internal RideEventStatus Apply(RideOperationalEvent item) => item switch
@@ -175,6 +285,13 @@ public static class RideOperations
         }
 
         private RideEventStatus Localize(RideLocalizationEvent item)
+        {
+            RideEventStatus status = SetLocation(item);
+            return status == RideEventStatus.Applied && item.Location is not null && ObservedConflict(item.TrainId, includeReservations: true)
+                ? RideEventStatus.OccupancyConflict : status;
+        }
+
+        internal RideEventStatus SetLocation(RideLocalizationEvent item)
         {
             if (item.TrainId is null || !locations.ContainsKey(item.TrainId)) { return RideEventStatus.InvalidInput; }
             RideTrainLocation? location = item.Location;
@@ -212,16 +329,54 @@ public static class RideOperations
                 else { arrivalTimes.Remove(key); departed.Remove(key); }
             }
 
-            bool overlapsReservation = reservations.Any(pair => pair.Value != item.TrainId
+            return valid ? RideEventStatus.Applied : RideEventStatus.InvalidLocalization;
+        }
+
+        internal bool ObservedConflict(string trainId, bool includeReservations)
+        {
+            RideTrainLocation? location = locations[trainId];
+            var occupied = trainBlocks[trainId];
+            bool overlapsReservation = includeReservations && (reservations.Any(pair => pair.Value != trainId
                 && IntersectsRoute(location, graph.RoutesById[pair.Key]))
-                || occupied.Any(block => blockReservations.TryGetValue(block, out string? owner) && owner != item.TrainId);
-            bool overlapsTrain = locations.Any(pair => pair.Key != item.TrainId && IntersectsLocations(pair.Value, location));
+                || occupied.Any(block => blockReservations.TryGetValue(block, out string? owner) && owner != trainId));
+            bool overlapsTrain = locations.Any(pair => pair.Key != trainId && IntersectsLocations(pair.Value, location));
             if (overlapsReservation || overlapsTrain || occupied.Any(block => occupants[block].Count > 1))
             {
-                fault ??= $"Train '{item.TrainId}' intersects occupied or reserved track.";
-                return RideEventStatus.OccupancyConflict;
+                fault ??= $"Train '{trainId}' intersects occupied or reserved track.";
+                return true;
             }
-            return valid ? RideEventStatus.Applied : RideEventStatus.InvalidLocalization;
+            return false;
+        }
+
+        internal RideEventStatus ApplyProtectedRelease(RideOperationalEvent item)
+        {
+            if (item is RideReservationEvent route && route.TrainId is not null && route.RouteId is not null
+                && reservations.TryGetValue(route.RouteId, out string? routeOwner) && routeOwner == route.TrainId)
+            {
+                if (locations[routeOwner] is not RideTrainLocation location) { return RideEventStatus.UnknownOccupancy; }
+                if (IntersectsRoute(location, graph.RoutesById[route.RouteId])) { return RideEventStatus.OccupancyConflict; }
+            }
+            if (item is RideBlockReservationEvent block && block.TrainId is not null && block.BlockId is not null
+                && blockReservations.TryGetValue(block.BlockId, out string? blockOwner) && blockOwner == block.TrainId)
+            {
+                if (locations[blockOwner] is null) { return RideEventStatus.UnknownOccupancy; }
+                if (trainBlocks[blockOwner].Contains(block.BlockId)) { return RideEventStatus.OccupancyConflict; }
+            }
+            return Apply(item);
+        }
+
+        internal RideEventStatus ApplyProtectedMove(RideTrackPoseEvent item, IReadOnlySet<string>? stoppedTrains)
+        {
+            if (item.MovingEdgeId is not null && poses.TryGetValue(item.MovingEdgeId, out var prior) && prior != item.Pose)
+            {
+                foreach (var (train, location) in locations)
+                {
+                    if (location is not null && location.Spans.Any(span => span.Traversal.EdgeId == item.MovingEdgeId)
+                        && stoppedTrains?.Contains(train) != true)
+                    { return RideEventStatus.OccupancyConflict; }
+                }
+            }
+            return Apply(item);
         }
 
         private bool ValidateLocation(RideTrainLocation location)

@@ -2,6 +2,7 @@ using System;
 
 namespace QuantumDynamix.FVD;
 
+/// <summary>Reconstructs a forward heartline from longitudinal motion and transverse acceleration profiles.</summary>
 public static class HeartlineReconstructor
 {
     /// <summary>Integrates a forward numerical heartline using the supplied transverse coordinate accelerations.</summary>

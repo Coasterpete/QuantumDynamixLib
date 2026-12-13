@@ -81,6 +81,21 @@ Console.WriteLine($"Length {arc.Length:F6} m, midpoint {curve.Evaluate(parameter
 
 Run it with `dotnet run -c Release`. The expected length is about `15.707963` m and the midpoint has X and Y coordinates near `7.071068` m.
 
+### Verify the local Beta checkpoint APIs
+
+Build a local matched DLL and XML pair in the SDK checkout. The standalone qualification project uses assembly references to that pair and has no SDK project reference. Run `smoke` with the absolute path to the staged pair. Use `preview 100` for 100 warm edits per window and domain, or `fit 7` for seven full reconstruction and verified-fit repetitions after a cold measurement.
+
+```powershell
+dotnet run --project tools/BetaQualification/BetaQualification.csproj -c Release `
+    -p:SdkDirectory=C:/DEV1/QuantumDynamixLib/artifacts/beta-gates/staged-verified -- smoke
+```
+
+The smoke run covers public preview, directed rail geometry, route footprints, parameterized loads, the independent clock, engineering interchange, frictionless support, and a reduced frozen Coulomb certificate with a round-tripped contact resultant. Use the published Alpha bundle for the currently published release. [Programming handbook](SDKProgrammingHandbook.md) · [Qualification consumer](../tools/BetaQualification/BetaQualification.csproj)
+
+The local December 2026 candidate retained **2,642 Alpha 1**, **4,003 Alpha 2**, and **6,256 Alpha 3** reflected API entries. The original precompiled Alpha 2 and Alpha 3 assemblies passed all **624** and **724** cases with the same staged library pair used by the standalone smoke. All **17** archived consumer outputs matched. Historical Alpha qualification records remain the evidence for those published bundles. [Beta continuation gates](EngineeringGapAnalysis.md#current-integration-and-qualification-gaps)
+
+The retained development suite passed **813** tests in Debug and Release, including replay with the verified staged pair. A comparison by case name retained all **802** prior development cases. The reduced sliding regression checks analytical post-impulse motion and still tests unresolved publication under exhausted work. Both representative 24-wheel entrances return `UnresolvedMotion` in the recorded production checks. The SDK and Mathematics XML documentation accompany the staged DLLs. [Checkpoint provenance and focused verification](BetaCheckpoint.md) · [Level C verification evidence](BetaLevelCVerification.md)
+
 ## Evaluate NuGet in a local feed
 
 The mathematics expansion uses `QuantumDynamix.Mathematics 0.1.1-functions.1` and retains assembly version `0.1.0.0`. See the [local handoff](ProjectPDMathematicsHandoff.md) for package provenance, standalone use, and qualification guidance.

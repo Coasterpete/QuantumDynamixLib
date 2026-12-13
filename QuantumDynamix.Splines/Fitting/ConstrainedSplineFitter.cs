@@ -8,19 +8,62 @@ using QuantumDynamix.Splines.Curves;
 
 namespace QuantumDynamix.Splines.Fitting;
 
-public enum FitStatus { Success, Infeasible, RankDeficient, NumericalFailure }
+/// <summary>Outcome of constrained least squares.</summary>
+public enum FitStatus
+{
+    /// <summary>A numerically resolved fit passed the constraint checks.</summary>
+    Success,
+    /// <summary>The supplied equalities conflict within the permitted residual.</summary>
+    Infeasible,
+    /// <summary>The reduced data do not determine a unique numerical solution.</summary>
+    RankDeficient,
+    /// <summary>A numerical check failed. No successful result can be inferred.</summary>
+    NumericalFailure
+}
+/// <summary>Ranks and residuals from the constrained fit.</summary>
+/// <param name="Status">Outcome of the operation. Check before consuming optional results.</param>
+/// <param name="Message">Explanation of the fit outcome.</param>
+/// <param name="DataRank">Numerical rank after equality elimination.</param>
+/// <param name="ConstraintRank">Number of independent equality directions.</param>
+/// <param name="WeightedResidualNorm">Euclidean residual norm with sample weights applied to squared errors.</param>
+/// <param name="MaximumRelativeConstraintResidual">Largest scaled discrepancy in the original constraints.</param>
 public sealed record FitDiagnostics(FitStatus Status, string Message, int DataRank, int ConstraintRank,
     double WeightedResidualNorm, double MaximumRelativeConstraintResidual);
+/// <summary>A scalar observation with a weight multiplying squared error.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="Value">Scalar value at the specified coordinate in the channel units.</param>
+/// <param name="Weight">Multiplier on the squared sample residual.</param>
 public readonly record struct ScalarFitSample(double Parameter, double Value, double Weight = 1);
+/// <summary>A point observation with a weight multiplying squared distance.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="Position">Point in the coordinate frame of the geometry.</param>
+/// <param name="Weight">Multiplier on the squared sample residual.</param>
 public readonly record struct CurveFitSample(double Parameter, Vector3d Position, double Weight = 1);
+/// <summary>Hard scalar value or derivative requirement at a specified parameter.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="DerivativeOrder">Required parameter derivative order, with zero specifying the value.</param>
+/// <param name="Value">Target scalar or parameter derivative.</param>
+/// <param name="Side">Sided limit used by the constraint.</param>
 public readonly record struct ScalarFitConstraint(double Parameter, int DerivativeOrder, double Value, EvaluationSide Side = EvaluationSide.Automatic);
+/// <summary>Hard point or derivative requirement at a specified parameter.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="DerivativeOrder">Required parameter derivative order, with zero specifying the position.</param>
+/// <param name="Value">Target point or parameter derivative.</param>
+/// <param name="Side">Sided limit used by the constraint.</param>
 public readonly record struct CurveFitConstraint(double Parameter, int DerivativeOrder, Vector3d Value, EvaluationSide Side = EvaluationSide.Automatic);
+/// <summary>Scalar solution and numerical evidence, with no curve on failure.</summary>
+/// <param name="Curve">Spline associated with this result.</param>
+/// <param name="Diagnostics">Numerical evidence for the returned result and any unresolved checks.</param>
 public sealed record ScalarFitResult(ScalarSpline? Curve, FitDiagnostics Diagnostics);
+/// <summary>Spatial solution and numerical evidence, with no curve on failure.</summary>
+/// <param name="Curve">Spline associated with this result.</param>
+/// <param name="Diagnostics">Numerical evidence for the returned result and any unresolved checks.</param>
 public sealed record CurveFitResult(SplineCurve3d? Curve, FitDiagnostics Diagnostics);
 
 /// <summary>Fixed-knot, fixed-weight fitting. Weights multiply squared residuals, not residuals themselves.</summary>
 public static class ConstrainedSplineFitter
 {
+    /// <summary>Fits scalar control values with fixed knots and weights. Check diagnostics before using the curve.</summary>
     public static ScalarFitResult FitScalar(SplineDefinition definition, IEnumerable<ScalarFitSample> samples,
         IEnumerable<ScalarFitConstraint>? constraints = null, double constraintTolerance = 1e-9)
     {
@@ -34,6 +77,7 @@ public static class ConstrainedSplineFitter
         return SolveScalar(definition, matrix, rhs, equations, null, constraintTolerance);
     }
 
+    /// <summary>Fits spatial controls componentwise. Failure of any component withholds the curve.</summary>
     public static CurveFitResult FitCurve(SplineDefinition definition, IEnumerable<CurveFitSample> samples,
         IEnumerable<CurveFitConstraint>? constraints = null, double constraintTolerance = 1e-9)
     {

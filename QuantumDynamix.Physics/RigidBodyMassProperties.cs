@@ -9,9 +9,12 @@ public sealed class RigidBodyMassProperties
 {
     private readonly Cholesky3x3 inertiaFactor;
 
+    /// <summary>Body mass in kilograms.</summary>
     public double Mass { get; }
+    /// <summary>Inertia tensor about the centre of mass in body coordinates, kgÂ·mÂ².</summary>
     public Matrix3x3d BodyInertia { get; }
 
+    /// <summary>Defines a positive mass in kilograms and an inertia tensor about the centre of mass in kgÂ·mÂ².</summary>
     public RigidBodyMassProperties(double mass, Matrix3x3d bodyInertia)
     {
         if (!double.IsFinite(mass) || mass <= 0)

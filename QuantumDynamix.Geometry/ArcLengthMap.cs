@@ -8,11 +8,22 @@ using QuantumDynamix.Splines.Curves;
 
 namespace QuantumDynamix.Geometry;
 
+/// <summary>Cached parameter and cumulative length.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="Station">Cumulative distance from the origin in the path length units.</param>
 public readonly record struct ArcLengthNode(double Parameter, double Station);
+/// <summary>Parameter recovered from distance, with numerical residual and iteration count.</summary>
+/// <param name="Parameter">Independent spline parameter, distinct from station.</param>
+/// <param name="StationResidual">Station inversion discrepancy in path length units.</param>
+/// <param name="EstimatedLengthError">Estimated integration error in path length units.</param>
+/// <param name="Iterations">Number of iterations performed.</param>
 public readonly record struct ArcLengthInversion(double Parameter, double StationResidual, double EstimatedLengthError, int Iterations);
 
 /// <summary>Immutable cumulative arc-length map. Zero-length spans and possible value jumps are rejected.
 /// Cached values and partial integrals share the requested absolute/relative length budget.</summary>
+/// <remarks>Linear spans use projective station fractions. Higher degrees use estimated quadrature
+/// errors after conditioning the rational denominator. A representable length need not have a
+/// representable inverse parameter within the requested station tolerance.</remarks>
 public sealed class ArcLengthMap
 {
     private readonly double[] parameters;
@@ -20,12 +31,18 @@ public sealed class ArcLengthMap
     private readonly double[] errors;
     private readonly Func<double, double> speed;
     private readonly SeedPanel?[]? seeds;
+    /// <summary>Spline associated with this result.</summary>
     public SplineCurve3d Curve { get; }
+    /// <summary>Numerical settings used for the calculation.</summary>
     public QuadratureSettings Settings { get; }
+    /// <summary>Total integrated length in curve coordinate units.</summary>
     public double Length => stations[^1];
+    /// <summary>Quadrature evidence accumulated during map construction.</summary>
     public QuadratureResult Integration { get; }
+    /// <summary>Cached samples in increasing coordinate order.</summary>
     public IReadOnlyList<ArcLengthNode> Nodes { get; }
 
+    /// <summary>Integrates the source curve and rejects unresolved or zero-length spans.</summary>
     public ArcLengthMap(SplineCurve3d curve, QuadratureSettings? settings = null) : this(curve, settings, false) { }
 
     internal ArcLengthMap(SplineCurve3d curve, QuadratureSettings? settings, bool prepareSeeds)
@@ -68,6 +85,7 @@ public sealed class ArcLengthMap
         Nodes = Array.AsReadOnly(parameters.Select((p, i) => new ArcLengthNode(p, stations[i])).ToArray());
     }
 
+    /// <summary>Evaluates cumulative length at the supplied curve parameter.</summary>
     public double StationAt(double parameter) => StationAndErrorAt(parameter).Station;
 
     internal (double Station, double EstimatedError) StationAndErrorAt(double parameter)
@@ -80,6 +98,7 @@ public sealed class ArcLengthMap
         return (stations[lower] + partial.Value, errors[lower] + partial.EstimatedAbsoluteError);
     }
 
+    /// <summary>Finds the curve parameter for a cumulative length. An unresolved parameter or exhausted budget raises an exception.</summary>
     public ArcLengthInversion Invert(double station, int maximumIterations = 64)
     {
         Check.Argument(station, 0, Length, EvaluationSide.Automatic);
@@ -153,12 +172,24 @@ public sealed class ArcLengthMap
         int index = ~exact - 1;
         double low = parameters[index];
         double high = parameters[index + 1];
-        double parameter = initial ?? low + (high - low) * ((station - stations[index]) / (stations[index + 1] - stations[index]));
-        Inversion inversion = BracketedInversion.Solve(low, high, parameter, tolerance, maximumIterations, x =>
+        double fraction = (station - stations[index]) / (stations[index + 1] - stations[index]);
+        if (Curve.Definition.Degree == 1)
         {
-            QuadratureResult partial = IntegrateSpan(parameters[index], x);
-            return (stations[index] + partial.Value - station, errors[index] + partial.EstimatedAbsoluteError);
-        }, speed);
+            int first = Curve.Definition.FirstActive(low, EvaluationSide.Right);
+            double left = Curve.Definition.Weights[first], right = Curve.Definition.Weights[first + 1];
+            double scale = System.Math.Max(left, right);
+            double numerator = fraction * (left / scale);
+            fraction = numerator / (numerator + (1 - fraction) * (right / scale));
+        }
+        double parameter = initial ?? low + (high - low) * fraction;
+        Inversion inversion = BracketedInversion.Solve(low, high, parameter, tolerance, maximumIterations,
+            (Map: this, Index: index, Station: station), static (query, x) =>
+            {
+                ArcLengthMap map = query.Map;
+                int i = query.Index;
+                QuadratureResult partial = map.IntegrateSpan(map.parameters[i], x);
+                return (map.stations[i] + partial.Value - query.Station, map.errors[i] + partial.EstimatedAbsoluteError);
+            }, static (query, x) => query.Map.speed(x));
         if (inversion.Converged)
         {
             return new(inversion.Parameter, inversion.Residual, inversion.EstimatedError, inversion.Iterations);
@@ -178,9 +209,9 @@ public sealed class ArcLengthMap
     {
         if (a == b) { return new(0, 0, 0, 0); }
         double fraction = (b - a) / (Curve.Maximum - Curve.Minimum);
-        var local = new QuadratureSettings(System.Math.Max(double.Epsilon, Settings.AbsoluteTolerance * fraction / 4),
-            Settings.RelativeTolerance / 4, Settings.MaximumDepth, Settings.MaximumEvaluations);
-        try { return AdaptiveGaussKronrod.Integrate(speed, a, b, local, adaptiveLeaves); }
+        var local = Settings.WithTolerances(System.Math.Max(double.Epsilon, Settings.AbsoluteTolerance * fraction / 4),
+            Settings.RelativeTolerance / 4);
+        try { return CurveLengthIntegration.Integrate(Curve, a, b, speed, local, adaptiveLeaves); }
         catch (NumericalConvergenceException ex)
         {
             double? tolerance = ex.ResidualBudget?.Limit;

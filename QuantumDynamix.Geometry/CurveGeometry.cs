@@ -9,11 +9,14 @@ namespace QuantumDynamix.Geometry;
 public readonly record struct CurveGeometrySample(Vector3d Position, Vector3d Tangent, double ParameterSpeed,
     Vector3d CurvatureVector, Vector3d? CurvatureStationDerivative, double? Torsion)
 {
+    /// <summary>Magnitude of the tangent derivative per unit arc length.</summary>
     public double Curvature => CurvatureVector.Length;
 }
 
+/// <summary>Local geometric quantities derived from a regular curve jet.</summary>
 public static class CurveGeometry
 {
+    /// <summary>Computes differential geometry from available curve derivatives.</summary>
     public static CurveGeometrySample Evaluate(SplineCurve3d curve, double parameter, EvaluationSide side = EvaluationSide.Automatic)
     {
         ArgumentNullException.ThrowIfNull(curve);

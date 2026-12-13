@@ -79,11 +79,11 @@ internal readonly struct HeartlineRotationPiece
         result = default;
         const int count = GaussKronrod.PanelSize;
         const int charge = 3 * count;
-        if (work.Preview is not { Remaining: >= charge } || work.Remaining < charge || !(tolerance > 0))
+        if (work.Preview is { Remaining: < charge } || work.Remaining < charge || !(tolerance > 0))
         { return false; }
         // This speculative sample has no callbacks. Near either budget limit, dispatch
         // the original adaptive path so the exact stop site and partial work are retained.
-        work.Preview.Charge(0);
+        work.Preview?.Charge(0);
         Span<double> stations = stackalloc double[count];
         Span<double> samples = stackalloc double[charge];
         GaussKronrod.PanelNodes(Start, end, stations);

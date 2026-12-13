@@ -23,10 +23,15 @@ public sealed class HeartlineFitResult
         Failure = failure;
     }
 
+    /// <summary>Reconstructed heartline supplied to the fit.</summary>
     public ReconstructedHeartline Source { get; }
+    /// <summary>Whether a fitted track passed verification.</summary>
     public bool Succeeded => Track is not null;
+    /// <summary>Associated heartline track when available.</summary>
     public HeartlineTrack? Track { get; }
+    /// <summary>Numerical evidence for the returned result and any unresolved checks.</summary>
     public HeartlineFitDiagnostics Diagnostics { get; }
+    /// <summary>Failure classification or detail for the attempted operation.</summary>
     public HeartlineFailure? Failure { get; }
 
     /// <param name="sourceStationMetres">Local numerical station s = S - S0 in metres from the source start.</param>

@@ -1,0 +1,26 @@
+# Planned architecture for QUANTUM DYNAMIX
+
+The plan retains a headless, independently verifiable SDK and a separate Avalonia application. Scripting, rendering and audio are future components. Their packaging, APIs and execution policies remain design decisions. [Current SDK layout](../QuantumDynamixLib.csproj) · [Engineering roadmap](EngineeringGapAnalysis.md)
+
+| Component | Responsibility |
+| --- | --- |
+| `QuantumDynamix.Mathematics` | Shared scalar functions, spline and numerical kernels, linear solves, optimization, and interval support. Mathematics-only consumers can reference this assembly directly. |
+| `QuantumDynamixLib` | Engineering geometry, units, track, FVD, loads, vehicles, contact, operations, clearance, structural analysis, and accepted results. It references the Mathematics companion and publishes both through the matched SDK bundle. Renderer, audio, scripting, and UI dependencies stay outside both production SDK assemblies. |
+| Future C# scripting API and runtime | Application-hosted authoring and operating behaviors, inspired by NLVM. Typed C# queries, events and commands, reusable modules and versioned extension contracts are candidates for extending beyond ride-specific control scripts. The runtime owns execution, diagnostics, scheduling and policy for third-party code. |
+| Future Zenith.NET renderer and shader core | A separate rendering library owns GPU devices, backend capabilities, resource lifetime, shaders, materials, and scene presentation. NoLimits 2 is an architectural and product reference for a coaster-focused rendering workflow. QUANTUM DYNAMIX will use its own shader core, rendering code, and assets. |
+| Future spatial and mechanical audio engine | A separate audio library owns sound generation, acoustic propagation, playback, timing and mixing. It consumes accepted motion and supported mechanical channels from the application. |
+| QUANTUM DYNAMIX application | The Avalonia host owns editing, project persistence, assets, content catalogs, history, user interaction, and the coordination of the SDK and optional components. It consumes the compiled SDK through its public API. |
+
+## Engineering authority and data flow
+
+CPU binary64 is authoritative for engineering geometry, motion, contact, and clearance decisions. Exact and interval methods may verify quantities derived from those inputs. The SDK supplies accepted state, time and event order, evidence status, units and frames. The application can publish accepted snapshots to presentation consumers independently of the engineering step. Playback interpolation belongs to those consumers, with its validity bounded by the channel's semantics and event times. [Independent clock and accepted records](SDKProgrammingHandbook.md#independent-clock-and-accepted-records) · [Level C verification](BetaLevelCVerification.md)
+
+For rendering, start from SDK meshes, material groups, track revisions and accepted body poses. Convert to device-local coordinates relative to an FP64 origin with a known representation allowance. Zenith.NET owns graphics execution in the renderer. GPU-resident position work is a candidate where upload and downstream costs justify it. Backend precision, revision ownership and device-loss recovery require qualification for the intended workflow. [Zenith.NET probe](Alpha3ZenithComputeFeasibility.md) · [GPU integration study](Alpha3GpuIntegrationRecommendation.md)
+
+For audio, use supported poses, velocities, wheel spin and device states as continuous inputs, and timed contact, release and mechanical engagement as events when those inputs are available. Rich mechanical sound will require synchronized slip, actuator motion, and eventually vibration records with stated units, validity and bandwidth. An indeterminate per-wheel load and a valid train-level resultant carry different information into sound design. [Engineering audio inputs](EngineeringGapAnalysis.md#8-accepted-engineering-records-and-interoperability)
+
+## Scripting and custom engineering content
+
+Use script-facing observations and commands at declared simulation phases. Command validation remains with the host and the engineering operations model. Replay should retain input revisions, ordering and accepted outcomes. The host can define bounded execution, diagnostics and permission policy before exposing third-party scripts. Existing scalar and load callbacks can support approved extensions within their numerical and work-budget contracts. [Operations events](../QuantumDynamix.Operations/RideOperationalEvent.cs) · [Custom scalar functions](../QuantumDynamix.Math/Functions/ScalarFunctions.cs)
+
+Custom coaster styles can compose rail and section profiles, supports, assets, body and attachment definitions, device settings, force profiles, and operating policies. Scripts can use those authored definitions and orchestrate simulated behavior. A new physical device, joint, force law or contact law needs an explicit engineering contract with documented inputs, validity and verification. Keep creative templates and manufacturer catalogs in the application or its content packages. [Track and vehicle capabilities](EngineeringCapabilityMatrix.md#track-and-heartline-engineering) · [Vehicle definitions](../QuantumDynamix.Vehicles/VehicleDefinitions.cs)

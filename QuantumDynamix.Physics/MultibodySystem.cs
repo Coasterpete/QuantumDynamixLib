@@ -12,17 +12,22 @@ public readonly record struct SphericalJoint(int BodyA, int BodyB, Vector3d Loca
 /// <summary>Immutable ordered definitions for finite-mass bodies, spherical joints, and revolute joints.</summary>
 public sealed class MultibodySystem
 {
+    /// <summary>Body data in stable system index order.</summary>
     public ReadOnlyCollection<RigidBodyMassProperties> Bodies { get; }
+    /// <summary>Spherical joints in assembly order.</summary>
     public ReadOnlyCollection<SphericalJoint> Joints { get; }
+    /// <summary>Hinges in assembly order.</summary>
     public ReadOnlyCollection<RevoluteJoint> RevoluteJoints { get; }
     /// <summary>Scalar rows: three per spherical joint followed by five per revolute joint.</summary>
     public int BilateralConstraintCount => checked(3 * Joints.Count + 5 * RevoluteJoints.Count);
 
+    /// <summary>Copies the body and joint definitions and validates their indices.</summary>
     public MultibodySystem(IEnumerable<RigidBodyMassProperties> bodies, IEnumerable<SphericalJoint> joints)
         : this(bodies, joints, Array.Empty<RevoluteJoint>())
     {
     }
 
+    /// <summary>Copies the body and joint definitions and validates their indices.</summary>
     public MultibodySystem(IEnumerable<RigidBodyMassProperties> bodies, IEnumerable<SphericalJoint> joints,
         IEnumerable<RevoluteJoint> revoluteJoints)
     {
@@ -80,8 +85,10 @@ public sealed class MultibodySystem
 /// <summary>An immutable, copied snapshot in the same body order as its system definition.</summary>
 public sealed class MultibodyState
 {
+    /// <summary>Body data in stable system index order.</summary>
     public ReadOnlyCollection<RigidBodyState> Bodies { get; }
 
+    /// <summary>Copies body states in system index order.</summary>
     public MultibodyState(IEnumerable<RigidBodyState> bodies)
         : this(new List<RigidBodyState>(bodies ?? throw new ArgumentNullException(nameof(bodies))).ToArray())
     { }

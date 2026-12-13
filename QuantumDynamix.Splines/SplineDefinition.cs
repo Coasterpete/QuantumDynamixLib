@@ -11,16 +11,25 @@ public sealed class SplineDefinition
 {
     private readonly double[] knots;
     private readonly double[] scaledWeights;
+    /// <summary>Polynomial degree of the underlying basis.</summary>
     public int Degree { get; }
+    /// <summary>Number of coefficients required by the basis.</summary>
     public int ControlPointCount => scaledWeights.Length;
+    /// <summary>Nondecreasing knot sequence including multiplicities.</summary>
     public IReadOnlyList<double> Knots { get; }
+    /// <summary>Rational basis weights in control order.</summary>
     public IReadOnlyList<double> Weights { get; }
+    /// <summary>Ordered coordinates where the active piece or derivative continuity may change.</summary>
     public IReadOnlyList<double> Breakpoints { get; }
+    /// <summary>Lower endpoint of the independent variable.</summary>
     public double Minimum => knots[Degree];
+    /// <summary>Upper endpoint of the independent variable.</summary>
     public double Maximum => knots[ControlPointCount];
+    /// <summary>Whether the parameter domain repeats.</summary>
     public bool IsPeriodic { get; }
     internal bool SupportsReducedSpatialJet { get; }
 
+    /// <summary>Validates degree, knots and rational weights for the basis.</summary>
     public SplineDefinition(int degree, IEnumerable<double> knots, IEnumerable<double>? weights = null, bool isPeriodic = false)
     {
         ArgumentNullException.ThrowIfNull(knots);
@@ -54,6 +63,7 @@ public sealed class SplineDefinition
         SupportsReducedSpatialJet = SupportsReducedJet();
     }
 
+    /// <summary>Constructs an endpoint-clamped spline with the supplied degree.</summary>
     public static SplineDefinition Clamped(int controlPointCount, int degree = 3, IEnumerable<double>? weights = null)
     {
         if (degree < 1 || controlPointCount <= degree) { throw new ArgumentOutOfRangeException(nameof(controlPointCount)); }
@@ -100,6 +110,9 @@ public sealed class SplineDefinition
         return new(first, Degree + 1, derivativeOrder, values);
     }
 
+    internal int FirstActive(double parameter, EvaluationSide side) =>
+        SplineBasis.FindSpan(knots, Degree, ControlPointCount, parameter, side == EvaluationSide.Left) - Degree;
+
     // Internal fixed-order callers supply a buffer of (order + 1) * (Degree + 1) entries.
     internal int EvaluateBasisInto(double parameter, int derivativeOrder, EvaluationSide side, Span<double> values) =>
         SplineBasis.Evaluate(knots, scaledWeights, Degree, parameter,
@@ -119,6 +132,7 @@ public sealed class SplineDefinition
         return true;
     }
 
+    /// <summary>Reduces a parameter to the repeating domain.</summary>
     public double WrapParameter(double parameter)
     {
         Check.Finite(parameter, nameof(parameter));
@@ -134,8 +148,11 @@ public sealed class SplineDefinition
 public sealed class SplineBasisSample
 {
     private readonly double[] values;
+    /// <summary>Index of the first locally active control.</summary>
     public int FirstControlPoint { get; }
+    /// <summary>Number of active local basis entries.</summary>
     public int Count { get; }
+    /// <summary>Highest computed basis derivative order.</summary>
     public int DerivativeOrder { get; }
 
     internal SplineBasisSample(int first, int count, int derivativeOrder, double[] values)
@@ -146,6 +163,7 @@ public sealed class SplineBasisSample
         this.values = values;
     }
 
+    /// <summary>Basis coefficient for the requested derivative order and local index.</summary>
     public double this[int order, int localControlPoint]
     {
         get

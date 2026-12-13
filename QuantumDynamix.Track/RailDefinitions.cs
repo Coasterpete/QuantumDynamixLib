@@ -12,9 +12,12 @@ namespace QuantumDynamix.Track;
 /// Boundary winding, closure, material sides, and datum semantics belong to the caller.</summary>
 public sealed class RailCrossSection
 {
+    /// <summary>Section boundary curves in authored order.</summary>
     public IReadOnlyList<SplineCurve3d> Boundaries { get; }
+    /// <summary>Named reference points in the section frame.</summary>
     public IReadOnlyDictionary<string, Vector3d> Datums { get; }
 
+    /// <summary>Copies section boundary curves and named datums in the local YZ plane.</summary>
     public RailCrossSection(IEnumerable<SplineCurve3d> boundaries, IEnumerable<KeyValuePair<string, Vector3d>>? datums = null)
     {
         ArgumentNullException.ThrowIfNull(boundaries);
@@ -36,11 +39,16 @@ public sealed class RailCrossSection
 /// All profiles use heartline station in metres. No frame algorithm is embedded in this definition.</summary>
 public sealed class RailDefinition
 {
+    /// <summary>Ordinal identifier within the owning definition set.</summary>
     public string Id { get; }
+    /// <summary>Local displacement profiles in metres.</summary>
     public TrackOffsetProfile Offsets { get; }
+    /// <summary>Local profile swept along the rail.</summary>
     public RailCrossSection CrossSection { get; }
+    /// <summary>Additional section rotation about the rail tangent in radians.</summary>
     public IScalarFunction SectionRoll { get; }
 
+    /// <summary>Binds section geometry, local offsets and roll to a rail identity.</summary>
     public RailDefinition(string id, TrackOffsetProfile offsets, RailCrossSection crossSection, IScalarFunction sectionRoll)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
@@ -56,21 +64,36 @@ public sealed class RailDefinition
 
 /// <summary>Measurement at corresponding heartline stations. BankedLateral is the signed projection B-A
 /// onto banked heartline left; Euclidean is the nonnegative distance, not a closest-point search.</summary>
-public enum RailSpacingMeasurement { Euclidean, BankedLateral }
+public enum RailSpacingMeasurement
+{
+    /// <summary>Straight-line separation in metres.</summary>
+    Euclidean,
+    /// <summary>Separation measured along the banked lateral axis.</summary>
+    BankedLateral
+}
 
 /// <summary>Explicit pairwise center spacing, or gauge between two caller-named section datums.
 /// Expected is in metres as a function of heartline metres.</summary>
 public sealed class RailSpacingDefinition
 {
+    /// <summary>Ordinal identifier within the owning definition set.</summary>
     public string Id { get; }
+    /// <summary>First rail identifier.</summary>
     public string RailA { get; }
+    /// <summary>Second rail identifier.</summary>
     public string RailB { get; }
+    /// <summary>Convention used to compute rail separation.</summary>
     public RailSpacingMeasurement Measurement { get; }
+    /// <summary>Authored reference spacing in metres.</summary>
     public IScalarFunction Expected { get; }
+    /// <summary>Optional section datum on the first rail.</summary>
     public string? DatumA { get; }
+    /// <summary>Optional section datum on the second rail.</summary>
     public string? DatumB { get; }
+    /// <summary>Whether spacing uses section datums instead of rail origins.</summary>
     public bool UsesSectionDatums => DatumA is not null;
 
+    /// <summary>Defines how to compare two rails against an expected separation in metres.</summary>
     public RailSpacingDefinition(string id, string railA, string railB, RailSpacingMeasurement measurement,
         IScalarFunction expected, string? datumA = null, string? datumB = null)
     {
@@ -94,10 +117,13 @@ public sealed class RailSpacingDefinition
 /// <summary>Any nonempty rail arrangement; no symmetry, gauge, or manufacturer defaults are inferred.</summary>
 public sealed class RailArrangement
 {
+    /// <summary>Authored rail definitions in this arrangement.</summary>
     public IReadOnlyList<RailDefinition> Rails { get; }
+    /// <summary>Authored pairwise spacing checks.</summary>
     public IReadOnlyList<RailSpacingDefinition> Spacings { get; }
     private readonly Dictionary<string, RailDefinition> byId;
 
+    /// <summary>Collects rail identities and validates spacing references.</summary>
     public RailArrangement(IEnumerable<RailDefinition> rails, IEnumerable<RailSpacingDefinition>? spacings = null)
     {
         ArgumentNullException.ThrowIfNull(rails);
@@ -118,6 +144,7 @@ public sealed class RailArrangement
         Spacings = Array.AsReadOnly(measures);
     }
 
+    /// <summary>Looks up a rail by its declared identifier.</summary>
     public RailDefinition GetRail(string id) => byId.TryGetValue(id, out RailDefinition? rail)
         ? rail : throw new KeyNotFoundException($"Unknown rail '{id}'.");
 }

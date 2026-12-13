@@ -8,6 +8,7 @@ using QuantumDynamix.Physics;
 using QuantumDynamix.Splines.Curves;
 using QuantumDynamix.Track;
 using static QuantumDynamix.Tests.RailTestFixtures;
+using Rational = QuantumDynamix.Physics.ExactCoulombCertificate.Rational;
 
 namespace QuantumDynamix.Tests;
 
@@ -38,6 +39,265 @@ public sealed class WheelRailContactTests
             pairs ?? wheels.Select(w => new WheelRailPair(w.Id, patches[0].Id)).ToArray());
     }
     private static IReadOnlyList<RigidBodyLoads> NoLoads(double time, MultibodyState state) => new RigidBodyLoads[state.Bodies.Count];
+
+    [TestMethod]
+    public void StraightTransferBracketsPhysicalImpactWithoutCountingProjection()
+    {
+        var system = SystemFor();
+        var flight = new StraightContactCoverage.Branch(0, 0, 0, [new(0, 0, 10)], 5, 0, .003, 0, -9.81);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp(), bytes = GC.GetAllocatedBytesForCurrentThread();
+        var events = StraightContactCoverage.First([flight], .025, 12.5e-6, 128);
+        Console.WriteLine($"Coverage {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F4} ms {GC.GetAllocatedBytesForCurrentThread()-bytes} bytes");
+        Assert.IsNotNull(events);
+        var impact = events.Single();
+        double rate = -System.Math.Sqrt(2 * 9.81 * .003);
+        Assert.IsTrue(impact.MinimumRate <= rate && rate <= impact.MaximumRate);
+        // The exact free-flight endpoint is supplied to an isolated inelastic
+        // impact. No additional gravitational impulse during the impact.
+        var initial = State(velocity: rate * Vector3d.UnitZ);
+        var step = ContactMultibodyIntegrator.Step(system, initial, 0, .001, NoLoads, Controls);
+        Assert.AreEqual(-2 * rate, step.ContactImpulses.Single().NormalImpulse, Controls.ImpulseTolerance);
+        TestMath.Near(default, step.State.Bodies[0].LinearVelocity, Controls.VelocityTolerance);
+        TestMath.Near(initial.Bodies[0].Pose.Position, step.State.Bodies[0].Pose.Position, Controls.PositionTolerance);
+        var projection = step.MeasureNumericalProjection(initial.Bodies[0].Pose.Position);
+        Assert.AreEqual(0, projection.KineticEnergyChange, Controls.ImpulseTolerance);
+        TestMath.Near(default, projection.WorldLinearMomentumChange, Controls.ImpulseTolerance);
+        Assert.AreEqual(-2 * 9.81 * .003, .5 * rate * step.ContactImpulses[0].NormalImpulse, Controls.ImpulseTolerance);
+    }
+
+    [TestMethod]
+    public void TwelveRedundantContactsRetainAllThirtySixComparisonRows()
+    {
+        const int count = 12;
+        var normals = new double[count, 6];
+        var tangents = new double[2 * count, 6];
+        for (int i = 0; i < count; i++)
+        {
+            normals[i, 2] = tangents[2 * i, 0] = tangents[2 * i + 1, 1] = 1;
+        }
+        // Equal seed weights are only a proposal. All rows constrain one
+        // body, and the tiny horizontal motion can be stopped inside the disk.
+        var verifier = new ExactCoulombCertificate(5_000_000);
+        var proof = verifier.Recover(new MultibodySystem([Mass()], []),
+            [1e-15, 0, -.375, 0, 0, 0], normals, tangents, 0, new double[count],
+            Enumerable.Repeat(.0625, count).ToArray(), .2, Controls, approximateVelocity: [1e-15, 0, 0, 0, 0, 0]);
+        Assert.IsTrue(proof.HasValue, verifier.Diagnostic);
+        Assert.IsFalse(proof.Value.Unique);
+        Assert.AreEqual(CoulombReactionEvidence.Unresolved, proof.Value.Reactions);
+        TestMath.Near(new(-2e-15, 0, .75), proof.Value.Resultant!.Value, proof.Value.ResultantUncertainty!.Value);
+    }
+
+    [TestMethod]
+    public void RoundingAndRadiusShareOnePublicationDiameter()
+    {
+        // At 2^52 the spacing is one. Adding 1/4 rounds back to the integer.
+        Rational quarter = Rational.FromDouble(.25);
+        Rational x = Rational.FromDouble(4503599627370496) + quarter;
+        static bool Publish(Rational[] center, double radius, double tolerance) =>
+            ExactCoulombCertificate.TryPublish(center, new double[3], Rational.FromDouble(radius), tolerance, out _);
+        Assert.IsTrue(Publish([x, default, default], 0, double.BitIncrement(1)));
+        Assert.IsFalse(Publish([x, default, default], 0, double.BitDecrement(1)));
+        Assert.IsTrue(Publish([x, default, default], double.BitDecrement(.25), 1));
+        Assert.IsFalse(Publish([x, default, default], double.BitIncrement(.25), 1));
+        Assert.IsTrue(Publish([default, default, default], double.BitDecrement(.5), 1));
+        Assert.IsFalse(Publish([default, default, default], double.BitIncrement(.5), 1));
+        Assert.IsTrue(Publish([x, x, x], .06, 1));
+        Assert.IsFalse(Publish([x, x, x], .07, 1));
+    }
+
+    [TestMethod]
+    public void RotatingPairPhysicalImpulsePrecedesProjection()
+    {
+        var unit = new RigidBodyMassProperties(1, Matrix3x3d.Diagonal(1, 1, 1));
+        var system = SystemFor(masses: [unit, unit], joints: [new(0, 1, Vector3d.UnitZ, -Vector3d.UnitZ)]);
+        double worst = 0;
+        foreach (bool supported in new[] { false, true })
+        foreach (double h in new[] { .001, .0005, .00025, .000125 })
+        {
+            var origin = new Vector3d(5, 0, supported ? .2 : .3);
+            var start = new MultibodyState(new[] {
+                new RigidBodyState(new(origin, Quaterniond.Identity), -Vector3d.UnitX, Vector3d.UnitY),
+                new RigidBodyState(new(origin + 2 * Vector3d.UnitZ, Quaterniond.Identity), Vector3d.UnitX, Vector3d.UnitY) });
+            var gravity = new RigidBodyLoads(new(0, 0, supported ? -9.81 : 0), default);
+            var result = ContactMultibodyIntegrator.Step(system, start, 0, h, (_, _) => [gravity, gravity], Controls);
+            double joint = result.JointImpulses[0].ImpulseOnA.Z / h;
+            double support = result.ContactImpulses[0].NormalImpulse / h;
+            var a = result.State.Bodies[0];
+            var b = result.State.Bodies[1];
+            var projection = result.MeasureNumericalProjection(origin);
+            Console.WriteLine($"{supported} {h:R} J={joint:R} N={support:R} a={a.LinearVelocity.Z/h:R} gap={result.AcceptedContacts[0].Gap:R} dP={projection.WorldLinearMomentumChange.Length:R} dL={projection.WorldAngularMomentumChange.Length:R} dK={projection.KineticEnergyChange:R}");
+            // Unit masses and inertia. The impulses do zero instantaneous work
+            // at the initial velocities. The quadratic kick energy is O(h²).
+            var raw = result.UnprojectedState.Bodies;
+            double kick = supported ? 2 * h * h : h * h;
+            double energy = 0;
+            Vector3d angular = default;
+            foreach (var body in result.State.Bodies)
+            {
+                energy += .5 * (Vector3d.Dot(body.LinearVelocity, body.LinearVelocity)
+                    + Vector3d.Dot(body.BodyAngularVelocity, body.BodyAngularVelocity));
+                angular += body.WorldAngularVelocity + Vector3d.Cross(body.Pose.Position - origin, body.LinearVelocity);
+            }
+            TestMath.Near((supported ? -2 * h : 0) * Vector3d.UnitZ + projection.WorldLinearMomentumChange,
+                a.LinearVelocity + b.LinearVelocity, Controls.ImpulseTolerance);
+            TestMath.Near(4 * Vector3d.UnitY + projection.WorldAngularMomentumChange, angular, Controls.ImpulseTolerance);
+            Assert.AreEqual(2 + kick + projection.KineticEnergyChange, energy, Controls.ImpulseTolerance);
+            Assert.AreEqual(supported ? 0 : h, raw[0].LinearVelocity.Z, Controls.ImpulseTolerance);
+            Assert.AreEqual(supported ? -2 * h : -h, raw[1].LinearVelocity.Z, Controls.ImpulseTolerance);
+            Assert.AreEqual(supported ? 0 : h, a.LinearVelocity.Z, h * h * h + Controls.ImpulseTolerance);
+            Assert.AreEqual(supported ? -2 * h : -h, b.LinearVelocity.Z, h * h * h + Controls.ImpulseTolerance);
+            Assert.AreEqual(origin.Z + (supported ? 0 : .5 * h * h), a.Pose.Position.Z, Controls.PositionTolerance);
+            if (supported) { Assert.AreEqual(0, result.AcceptedContacts[0].Gap, Controls.PositionTolerance); }
+            worst = System.Math.Max(worst, System.Math.Abs(joint - (supported ? -7.81 : 1)));
+            worst = System.Math.Max(worst, System.Math.Abs(support - (supported ? 17.62 : 0)));
+        }
+        Assert.IsTrue(worst <= Controls.ImpulseTolerance / .001, $"force error {worst:R} N");
+    }
+
+    [TestMethod]
+    public void ExactCoulombCertificateBoundsFrozenMotionAndRechecksWhenSlipChanges()
+    {
+        var wheel = new WheelDefinition("wheel", 0, new(default, new Quaterniond(0.5, 0.5, 0.5, 0.5)), Tread);
+        var system = SystemFor(wheels: [wheel]);
+        MultibodyState stationary = State();
+        var settings = Controls;
+        var supported = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, stationary, 0, 0.01,
+            Loads, settings, new(0.20), 100_000);
+        Assert.IsTrue(supported.Status is CoulombImpulseStatus.ProvenUniqueMotion or CoulombImpulseStatus.BoundedMotion, supported.Diagnostic);
+        Assert.AreEqual(stationary.Bodies[0].Pose, supported.PostImpulseVelocityState!.Bodies[0].Pose);
+        TestMath.Near(default, supported.PostImpulseVelocityState.Bodies[0].LinearVelocity, settings.VelocityTolerance);
+        Assert.IsTrue(supported.MaximumLinearVelocityDeviation <= settings.VelocityTolerance);
+        TestMath.Near(new(0, 0, 0.2), supported.WorldContactImpulse!.Value, 1e-12);
+
+        MultibodyState sliding = State(velocity: Vector3d.UnitX);
+        var verifiedSlide = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, sliding, 0.01, 0.01,
+            Loads, settings, new(0.20), 100_000);
+        Assert.IsTrue(verifiedSlide.Status is CoulombImpulseStatus.ProvenUniqueMotion or CoulombImpulseStatus.BoundedMotion,
+            verifiedSlide.Diagnostic);
+        var afterSlip = verifiedSlide.PostImpulseVelocityState!.Bodies[0];
+        Assert.AreEqual(sliding.Bodies[0].Pose, afterSlip.Pose);
+        // 20 N over 10 ms gives 0.2 N*s up. Sliding gives 0.04 N*s against
+        // travel, reducing the speed of the 2 kg body by 0.02 m/s.
+        TestMath.Near(new(0.98, 0, 0), afterSlip.LinearVelocity, verifiedSlide.MaximumLinearVelocityDeviation!.Value + 1e-10);
+        if (verifiedSlide.WorldContactImpulse is Vector3d load)
+        { TestMath.Near(new(-0.04, 0, 0.2), load, verifiedSlide.WorldContactImpulseUncertainty!.Value + 1e-10); }
+        var unresolved = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, sliding, 0.01, 0.01,
+            Loads, settings, new(0.20), 1);
+        Assert.AreEqual(CoulombImpulseStatus.UnresolvedMotion, unresolved.Status);
+        Assert.IsNull(unresolved.PostImpulseVelocityState);
+        Assert.IsNull(unresolved.WorldContactImpulse);
+        var budget = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, stationary, 0, 0.01,
+            Loads, settings, new(0.20), 1);
+        Assert.AreEqual(CoulombImpulseStatus.UnresolvedMotion, budget.Status);
+        StringAssert.Contains(budget.Diagnostic!, "work limit");
+        var uncovered = ContactMultibodyIntegrator.CertifyCoulombImpulse(system, State(position: new(0, 0, 0.2)), 0, 0.01,
+            Loads, settings, new(0.20), 100_000);
+        Assert.AreEqual(CoulombImpulseStatus.UnresolvedCoverage, uncovered.Status);
+        Assert.IsNull(uncovered.PostImpulseVelocityState);
+
+        static IReadOnlyList<RigidBodyLoads> Loads(double time, MultibodyState state) => [new(new(0, 0, -20), default)];
+    }
+
+    [TestMethod]
+    public void ExactFrozenRowsProveUniqueMotionAndIndeterminateIndividualNormalReactions()
+    {
+        var dynamics = new MultibodySystem([Mass()], []);
+        var normals = new double[,] { { 0, 0, 1, 0, 0, 0 }, { 0, 0, 1, 0, 0, 0 } };
+        var tangents = new double[,] { { 1, 0, 0, 0, 0, 0 }, { 0, 1, 0, 0, 0, 0 },
+            { 1, 0, 0, 0, 0, 0 }, { 0, 1, 0, 0, 0, 0 } };
+        var verifier = new ExactCoulombCertificate(10_000);
+        var proof = verifier.Verify(dynamics, [0, 0, -0.125, 0, 0, 0], normals, tangents, 0, [0, 0], [0.25, 0], 0.20, Controls);
+        Assert.IsTrue(proof.HasValue, verifier.Diagnostic);
+        Assert.IsTrue(proof.Value.Unique);
+        Assert.AreEqual(CoulombReactionEvidence.Indeterminate, proof.Value.Reactions);
+        Assert.AreEqual(new Vector3d(0, 0, 0.25), proof.Value.Resultant!.Value);
+        Assert.AreEqual(0, proof.Value.LinearDeviation);
+        Assert.AreEqual(0, proof.Value.ResultantUncertainty!.Value);
+    }
+
+    [TestMethod]
+    public void ExactRecoveryExchangesDependentNormalWithStricterTarget()
+    {
+        var dynamics = new MultibodySystem([Mass()], []);
+        double[,] normals = { { 0, 0, 1, 0, 0, 0 }, { 0, 0, 1, 0, 0, 0 } };
+        double[,] tangents = { { 1, 0, 0, 0, 0, 0 }, { 0, 1, 0, 0, 0, 0 },
+            { 1, 0, 0, 0, 0, 0 }, { 0, 1, 0, 0, 0, 0 } };
+        double target = System.Math.ScaleB(1, -40);
+        double[] velocity = [0, 0, -0.125, 0, 0, 0];
+        double[] targets = [0, target], seed = [0.25, 0];
+        var exact = new ExactCoulombCertificate(10_000);
+        Assert.IsNull(exact.Verify(dynamics, velocity, normals, tangents, 0, targets, seed, 0.20, Controls));
+        var recovered = new ExactCoulombCertificate(10_000).Recover(dynamics, velocity, normals, tangents, 0,
+            targets, seed, 0.20, Controls);
+        Assert.IsTrue(recovered.HasValue);
+        Assert.IsTrue(recovered.Value.Unique);
+        Assert.AreEqual(target, recovered.Value.Velocity[2]);
+        Assert.AreEqual(0.25 + 2 * target, recovered.Value.Resultant!.Value.Z);
+    }
+
+    [TestMethod]
+    public void VerifiedStickingWitnessWithPositiveDeficitBoundsAllMotionWithoutAllocatingLoads()
+    {
+        var system = new MultibodySystem([Mass()], []);
+        double[,] normal = { { 0, 0, 1, 0, 0, 0 }, { 0, 0, 1, 0, 0, 0 } };
+        double[,] tangent = { { 0, 1, 0, 0, 0, 0 }, { 0, 0, 0, 1, 0, 0 },
+            { 1, 0, 0, 0, 0, 0 }, { 0, 1, 0, 0, 0, 0 } };
+        double speed = System.Math.ScaleB(1, -75);
+        var result = new ExactCoulombCertificate(10_000).Verify(system,
+            [speed, 0, -0.125, 0, 0, 0], normal, tangent, 0, [0, 0], [0.25, 0], 0.20, Controls);
+        Assert.IsTrue(result.HasValue);
+        Assert.IsFalse(result.Value.Unique);
+        Assert.IsTrue(speed <= result.Value.LinearDeviation && result.Value.LinearDeviation <= Controls.VelocityTolerance);
+        Assert.AreEqual(speed, result.Value.Velocity[0]);
+        Assert.AreEqual(0.25, result.Value.Resultant!.Value.Z);
+    }
+
+    [TestMethod]
+    public void SlidingCertificateEnclosesTheIrrationalRootAndProvesUniqueMotionForAnUncoupledNormal()
+    {
+        var dynamics = new MultibodySystem([new(1, Matrix3x3d.Identity)], []);
+        double[,] normal = { { 0, 0, 1, 0, 0, 0 } };
+        double[,] tangent = { { 1, 0, 0, 0, 0, 0 }, { 0, 1, 0, 0, 0, 0 } };
+        var verifier = new ExactCoulombCertificate(100_000);
+        var proof = verifier.Recover(dynamics, [2, 2, -1, 0, 0, 0], normal, tangent, 0, [0], [1], 0.5, Controls);
+        Assert.IsTrue(proof.HasValue, verifier.Diagnostic);
+        Assert.IsTrue(proof.Value.Unique);
+        double expected = 2 - 0.5 / System.Math.Sqrt(2);
+        Assert.AreEqual(expected, proof.Value.Velocity[0], proof.Value.LinearDeviation);
+        Assert.AreEqual(expected, proof.Value.Velocity[1], proof.Value.LinearDeviation);
+        Assert.AreEqual(0, proof.Value.Velocity[2], proof.Value.LinearDeviation);
+        Assert.AreEqual(1, proof.Value.Resultant!.Value.Z, proof.Value.ResultantUncertainty!.Value);
+    }
+
+    [TestMethod]
+    public void SlidingCertificateDistinguishesTwoMotionRootsForDependentNormals()
+    {
+        var dynamics = new MultibodySystem([new(1, Matrix3x3d.Identity)], []);
+        double[,] normal = { { 0, 0, 1, 0, 0, 0 }, { 0, 0, 1, 0, 0, 0 } };
+        double[,] tangent = { { 1, 0, 0, 0, 0, 1 }, { 0, 0, 0, 0, 0, 0 },
+            { 1, 0, 0, 0, 0, -1 }, { 0, 0, 0, 0, 0, 0 } };
+        var verifier = new ExactCoulombCertificate(100_000);
+        Assert.IsNull(verifier.Recover(dynamics, [2, 0, -1, 0, 0, 0], normal, tangent, 0, [0, 0], [1, 0], 0.20, Controls));
+        Assert.IsTrue(verifier.FoundDistinctMotion, verifier.Diagnostic);
+    }
+
+    [TestMethod]
+    public void ProvenTranslationWindowBoundsAllAdmissibleMotionForACoupledSlidingRow()
+    {
+        var system = new MultibodySystem([new(1, Matrix3x3d.Identity)], []);
+        double[,] normal = { { 0, 0, 1, 0, 0.25, 0 } };
+        double[,] tangent = { { 1, 0, 0, 0, 1, 0 }, { 0, 1, 0, 0, 0, 0 } };
+        const double freeX = 1e-12, freeZ = -1e-13, friction = 0.20;
+        var verifier = new ExactCoulombCertificate(100_000);
+        var proof = verifier.Recover(system, [freeX, 0, freeZ, 0, 0, 0], normal, tangent, 0,
+            [0], [-freeZ / (1 + 0.25 * 0.25)], friction, Controls);
+        Assert.IsTrue(proof.HasValue, verifier.Diagnostic);
+        Assert.IsFalse(proof.Value.Unique);
+        double pn = -freeZ / (1 + 0.25 * 0.25 - friction * 0.25);
+        Assert.AreEqual(freeX - friction * pn, proof.Value.Velocity[0], proof.Value.LinearDeviation);
+        Assert.AreEqual(freeZ + pn, proof.Value.Velocity[2], proof.Value.LinearDeviation);
+        Assert.AreEqual((0.25 - friction) * pn, proof.Value.Velocity[4], proof.Value.AngularDeviation);
+    }
 
     [TestMethod]
     [DataRow(-0.005)]
@@ -382,8 +642,35 @@ public sealed class WheelRailContactTests
         Assert.IsTrue(result.Diagnostics.PositionProjectionIterations > 0);
         Assert.IsTrue(result.NumericalCorrections.Any(c => c.PositionChange.Length > 0));
         Assert.IsTrue(result.Diagnostics.MomentumRelativeResidual <= Controls.Joints.LinearSolveTolerance);
+        Vector3d datum = new(5, 1, 2);
+        var balance = result.MeasureNumericalProjection(datum);
+        var before = Measure(result.UnprojectedState);
+        var after = Measure(result.State);
+        TestMath.Near(after.Linear - before.Linear, balance.WorldLinearMomentumChange, 1e-13);
+        TestMath.Near(after.Angular - before.Angular, balance.WorldAngularMomentumChange, 1e-13);
+        Assert.AreEqual(after.Energy - before.Energy, balance.KineticEnergyChange, 1e-13);
+        var requery = WheelRailContactGeometry.Query(system, result.State, Controls.Geometry).Contacts;
+        Assert.HasCount(result.AcceptedContacts.Count, requery);
+        TestMath.Near(requery[0].WheelPoint, result.AcceptedContacts[0].WheelPoint, 1e-12);
+        Assert.AreEqual(requery[0].Gap, result.AcceptedContacts[0].Gap, 1e-12);
         // Numerical corrections are not retroactively included in the start-configuration impulse.
         Assert.AreEqual(30, result.ContactImpulses[0].AverageForce.Z, 1e-6);
+
+        (Vector3d Linear, Vector3d Angular, double Energy) Measure(MultibodyState snapshot)
+        {
+            Vector3d linear = default, angular = default;
+            double energy = 0;
+            for (int i = 0; i < snapshot.Bodies.Count; i++)
+            {
+                var body = snapshot.Bodies[i];
+                var mass = system.Dynamics.Bodies[i];
+                Vector3d momentum = body.LinearVelocity * mass.Mass;
+                linear += momentum;
+                angular += Vector3d.Cross(body.Pose.Position - datum, momentum) + RigidBodyDynamics.AngularMomentum(mass, body);
+                energy += RigidBodyDynamics.KineticEnergy(mass, body);
+            }
+            return (linear, angular, energy);
+        }
     }
 
     [TestMethod]

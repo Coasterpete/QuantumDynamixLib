@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using QuantumDynamix.Math.Functions;
+using QuantumDynamix.Math.Numerics;
 using QuantumDynamix.Math.Timelines;
 using QuantumDynamix.Track;
 
@@ -71,6 +73,61 @@ public sealed class AnalyticDistanceTrajectoryTests
         var primitive = profile.IntegrateDistance(10, Settings(analytic: true), (_, _, _) => new(0.14, 0.36));
         var reference = profile.IntegrateDistance(10, Settings(analytic: false), (_, _, _) => new(0.14, 0.36));
         Assert.AreEqual(reference.Sample(47), primitive.Sample(47));
+    }
+
+    [TestMethod]
+    [DataRow(0.0, 1.0, 0.0)]
+    [DataRow(0.25, 2.0, -0.3)]
+    [DataRow(-0.125, 2.0, 0.05)]
+    public void SharedConstantUsesExistingOptInPrimitiveAndRetainsAuthoredJets(double value, double scale, double offset)
+    {
+        const double start = 1000, end = 1302, initialSpeed = 20;
+        var segment = new FunctionSegment(start, end, ScalarFunctions.Constant(0, 1, value), scale, offset);
+        double acceleration = segment.Evaluate(start).Value;
+        var profile = Profile(start, end, segment);
+        var exactPath = profile.IntegrateDistance(initialSpeed, new DistanceTrajectorySettings(1e-9, 1e-9, 32, 12)
+            { UseAnalyticAccelerationPrimitives = true });
+        var directConstant = Profile(start, end, ScalarFunctions.Constant(start, end, acceleration)).IntegrateDistance(initialSpeed,
+            new DistanceTrajectorySettings(1e-9, 1e-9, 32, 12) { UseAnalyticAccelerationPrimitives = true });
+        var reference = profile.IntegrateDistance(initialSpeed, Settings(analytic: false));
+        foreach (double station in new[] { start, start + 0.25, 1123.5, end })
+        {
+            EvaluationSide side = station == end ? EvaluationSide.Left : EvaluationSide.Right;
+            LongitudinalMotionSample sample = exactPath.Sample(station, side);
+            LongitudinalMotionSample old = reference.Sample(station, side);
+            LongitudinalMotionSample direct = directConstant.Sample(station, side);
+            Assert.AreEqual(sample.ElapsedSeconds, direct.ElapsedSeconds, 1e-13);
+            Assert.AreEqual(sample.HeartlineVelocityMetresPerSecond, direct.HeartlineVelocityMetresPerSecond, 1e-13);
+            Assert.AreEqual(sample.LongitudinalAccelerationMetresPerSecondSquared, direct.LongitudinalAccelerationMetresPerSecondSquared);
+            double speed = System.Math.Sqrt(initialSpeed * initialSpeed + 2 * acceleration * (station - start));
+            double time = 2 * (station - start) / (initialSpeed + speed);
+            Assert.AreEqual(speed, sample.HeartlineVelocityMetresPerSecond, 1e-10);
+            Assert.AreEqual(time, sample.ElapsedSeconds, 1e-10);
+            Assert.AreEqual(old.LongitudinalAccelerationMetresPerSecondSquared, sample.LongitudinalAccelerationMetresPerSecondSquared);
+            Assert.AreEqual(old.ElapsedSeconds, sample.ElapsedSeconds, 1e-10);
+            Assert.AreEqual(old.HeartlineVelocityMetresPerSecond, sample.HeartlineVelocityMetresPerSecond, 1e-10);
+        }
+    }
+
+    [TestMethod]
+    public void TimePreviewZeroPanelsMatchReferenceSamplesAndPreserveChargeAndCancellation()
+    {
+        const string id = "motion";
+        var acceleration = new ScalarTimeline(ProfileDomain.Time, [ScalarFunctions.Constant(4, 11, 0)]);
+        var region = new Region(ProfileDomain.Time, 4, 11, new Dictionary<string, ScalarTimeline> { [id] = acceleration });
+        var trajectory = new LongitudinalAccelerationProfile([new(region, id)], 0, [0, 0, 0, 0])
+            .IntegrateTime(new(100, 20), new(1e-9, 1e-9, 32, 100_000));
+        var budget = new PreviewWorkBudget(31, CancellationToken.None, () => true);
+        Assert.AreEqual(trajectory.Sample(6.25), trajectory.Sample(6.25, EvaluationSide.Automatic, budget));
+        Assert.AreEqual(31, budget.Used);
+        var shortBudget = new PreviewWorkBudget(20, CancellationToken.None, () => true);
+        var stopped = Assert.ThrowsExactly<WorkStoppedException>(() => trajectory.Sample(6.25, EvaluationSide.Automatic, shortBudget));
+        Assert.AreEqual(WorkStop.BudgetExhausted, stopped.Reason);
+        Assert.AreEqual(20, shortBudget.Used);
+        var cancelled = new PreviewWorkBudget(100, new(true), () => true);
+        Assert.AreEqual(WorkStop.Cancelled,
+            Assert.ThrowsExactly<WorkStoppedException>(() => trajectory.Sample(6.25, EvaluationSide.Automatic, cancelled)).Reason);
+        Assert.AreEqual(0, cancelled.Used);
     }
 
     private static DistanceTrajectorySettings Settings(bool analytic) => new(1e-9, 1e-9, 32, 100_000)

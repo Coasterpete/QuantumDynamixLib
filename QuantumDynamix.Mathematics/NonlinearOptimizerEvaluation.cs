@@ -12,6 +12,10 @@ public static partial class NonlinearOptimizer
         internal NonlinearOptimizationStatus BestStatus { get; private set; }
         internal int Iterations { get; set; }
         private int evaluations;
+        private double[]? objectiveBuffer, equalityBuffer, inequalityBuffer;
+        // SolveLocal consumes a Jacobian before requesting its successor.
+        // Each solve owns this scratch, including across multiple starting points.
+        private Jacobians? workspace;
 
         internal NonlinearOptimizationResult Report(NonlinearOptimizationStatus status, Point? point) =>
             new(status, point?.Variables, point != null && IsFeasible(point), point?.Objective ?? double.PositiveInfinity,
@@ -81,24 +85,39 @@ public static partial class NonlinearOptimizer
         internal Jacobians? Jacobian(Point point)
         {
             int n = point.Variables.Length;
-            var objective = new double[Problem.ResidualCount, n];
-            var equalities = new double[Problem.EqualityCount, n];
-            var inequalities = new double[Problem.InequalityCount, n];
+            workspace ??= new(new double[Problem.ResidualCount, n], new double[Problem.EqualityCount, n],
+                new double[Problem.InequalityCount, n]);
+            var (objective, equalities, inequalities) = workspace;
             if (Problem.Differentiate != null)
             {
                 Charge(false);
-                double[] objectiveFlat = Uninitialized(checked(Problem.ResidualCount * n));
-                double[] equalityFlat = Uninitialized(checked(Problem.EqualityCount * n));
-                double[] inequalityFlat = Uninitialized(checked(Problem.InequalityCount * n));
+                const int stackLimit = 64;
+                int objectiveLength = checked(Problem.ResidualCount * n);
+                int equalityLength = checked(Problem.EqualityCount * n);
+                int inequalityLength = checked(Problem.InequalityCount * n);
+                Span<double> objectiveFlat = objectiveLength <= stackLimit ? stackalloc double[objectiveLength]
+                    : (objectiveBuffer ??= new double[objectiveLength]);
+                Span<double> equalityFlat = equalityLength <= stackLimit ? stackalloc double[equalityLength]
+                    : (equalityBuffer ??= new double[equalityLength]);
+                Span<double> inequalityFlat = inequalityLength <= stackLimit ? stackalloc double[inequalityLength]
+                    : (inequalityBuffer ??= new double[inequalityLength]);
+                // A callback must supply every entry on every successful evaluation.
+                objectiveFlat.Fill(double.NaN);
+                equalityFlat.Fill(double.NaN);
+                inequalityFlat.Fill(double.NaN);
                 if (Problem.Differentiate(point.Variables, objectiveFlat, equalityFlat, inequalityFlat))
                 {
                     CopyScaledJacobian(objectiveFlat, objective);
                     CopyScaledJacobian(equalityFlat, equalities);
                     CopyScaledJacobian(inequalityFlat, inequalities);
-                    return new(objective, equalities, inequalities);
+                    return workspace;
                 }
             }
 
+            // A previous analytical callback may have populated fixed columns.
+            Array.Clear(objective);
+            Array.Clear(equalities);
+            Array.Clear(inequalities);
             for (int column = 0; column < n; column++)
             {
                 OptimizationVariable variable = Problem.Variables[column];
@@ -121,7 +140,7 @@ public static partial class NonlinearOptimizer
                 FillDifference(equalities, column, point.Equalities, lower?.Equalities, upper?.Equalities, lowerStep, upperStep);
                 FillDifference(inequalities, column, point.Inequalities, lower?.Inequalities, upper?.Inequalities, lowerStep, upperStep);
             }
-            return new(objective, equalities, inequalities);
+            return workspace;
         }
 
         private void Charge(bool verify)
@@ -139,7 +158,7 @@ public static partial class NonlinearOptimizer
             return Evaluate(perturbed);
         }
 
-        private void CopyScaledJacobian(double[] source, double[,] result)
+        private void CopyScaledJacobian(ReadOnlySpan<double> source, double[,] result)
         {
             int n = Problem.Variables.Count;
             for (int row = 0; row < result.GetLength(0); row++)
@@ -175,6 +194,7 @@ public static partial class NonlinearOptimizer
 
         private static double[] Uninitialized(int count)
         {
+            if (count == 0) { return Array.Empty<double>(); }
             var values = new double[count];
             Array.Fill(values, double.NaN);
             return values;

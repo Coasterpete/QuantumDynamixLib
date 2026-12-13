@@ -13,14 +13,20 @@ internal readonly record struct AffineAccelerationPrimitive(double Start, Interv
     internal static AffineAccelerationPrimitive? Prepare(ForwardPanel forward)
     {
         TrajectoryPanel panel = forward.Panel;
-        if (forward.ProvidedRange is not null || !panel.Binding.UsesRejectBoundary
-            || panel.Segment is not FunctionSegment segment) { return null; }
+        if (forward.ProvidedRange is not null || !panel.Binding.UsesRejectBoundary) { return null; }
+        if (panel.Segment is ScalarFunction { Kernel: KernelConstant constant }) { return Constant(constant.Value); }
+        if (panel.Segment is not FunctionSegment segment) { return null; }
 
         Interval offset = Interval.Point(segment.Offset);
         if (segment.Scale == 0)
         {
-            Interval doubled = Interval.Two * offset;
-            return doubled.IsFinite ? new(panel.Start, doubled, Interval.Point(0)) : null;
+            return Constant(segment.Offset);
+        }
+        if (segment.Function is ScalarFunction { Kernel: KernelConstant })
+        {
+            // Read the same rounded constant used by authored queries, including the
+            // segment scale and offset. Reuse the existing outward-bounded primitive.
+            return Constant(segment.Evaluate(panel.Start, EvaluationSide.Right).Value);
         }
         if (segment.Function is not EasingFunction { Kind: EasingKind.Linear }) { return null; }
 
@@ -30,6 +36,12 @@ internal readonly record struct AffineAccelerationPrimitive(double Start, Interv
         Interval slope = Interval.Point(segment.Scale).DividePositive(length);
         Interval twiceInitial = Interval.Two * (offset + slope * (Interval.Point(panel.Start) - origin));
         return twiceInitial.IsFinite && slope.IsFinite ? new(panel.Start, twiceInitial, slope) : null;
+
+        AffineAccelerationPrimitive? Constant(double value)
+        {
+            Interval doubled = Interval.Two * Interval.Point(value);
+            return doubled.IsFinite ? new(panel.Start, doubled, Interval.Point(0)) : null;
+        }
     }
 
     internal bool TrySquaredSpeedChange(double end, double tolerance, out QuadratureResult change)

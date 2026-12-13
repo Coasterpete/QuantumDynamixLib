@@ -157,6 +157,8 @@ public sealed class PrescribedPathSimulation
     }
 
     /// <summary>Advances one force-held substep, ending early at the first stop, path boundary, or device breakpoint.</summary>
+    /// <remarks>At a tie the path endpoint takes precedence over a station breakpoint, then a stop,
+    /// then a timed breakpoint. A coincident stop retains zero speed regardless of the reported event.</remarks>
     /// <param name="state">Current accepted state.</param>
     /// <param name="durationSeconds">Positive maximum duration in seconds.</param>
     /// <param name="otherForceNewtons">Signed total of other longitudinal loads in newtons.</param>
@@ -217,10 +219,31 @@ public sealed class PrescribedPathSimulation
         double directedAcceleration = sign * acceleration;
         double distance = Travel(interval);
         bool reachedBoundary = distance >= distanceToBoundary;
+        bool stopped = status == PrescribedPathStepStatus.Stopped && distanceToBoundary > 0;
+        double? brakingArrival = null;
+        if (directedAcceleration < 0 && distanceToBoundary > 0 && (reachedBoundary || stopped))
+        {
+            // At a double root even a rounded travel comparison can turn an earlier
+            // time transition into a boundary crossing. Classify the root first.
+            double discriminant = BrakingDiscriminant(directedSpeed, directedAcceleration, distanceToBoundary,
+                out int exponent);
+            if (discriminant > 0)
+            {
+                double finalSpeed = System.Math.ScaleB(System.Math.Sqrt(discriminant), exponent);
+                brakingArrival = distanceToBoundary / (0.5 * directedSpeed + 0.5 * finalSpeed);
+                reachedBoundary = stopped || brakingArrival <= interval;
+                stopped = false;
+            }
+            else
+            {
+                reachedBoundary = stopped && discriminant == 0;
+            }
+        }
         double station;
         if (reachedBoundary)
         {
-            double eventInterval = FirstArrival(distanceToBoundary, directedSpeed, directedAcceleration);
+            double eventInterval = stopped ? interval :
+                brakingArrival ?? FirstArrival(distanceToBoundary, directedSpeed, directedAcceleration);
             if (!double.IsFinite(eventInterval) || eventInterval > System.Math.BitIncrement(interval))
             {
                 throw new ArithmeticException("The prescribed-path boundary event time did not resolve in the substep.");
@@ -241,7 +264,7 @@ public sealed class PrescribedPathSimulation
             station = state.StationMetres + sign * distance;
             if (!double.IsFinite(station)) { throw new ArithmeticException("Prescribed path position exceeds finite range."); }
         }
-        double endVelocity = status == PrescribedPathStepStatus.Stopped ? 0 : System.Math.FusedMultiplyAdd(acceleration, interval, velocity);
+        double endVelocity = stopped ? 0 : System.Math.FusedMultiplyAdd(acceleration, interval, velocity);
         double endTime = timeTransition && interval == deviceTime!.Value - state.TimeSeconds
             ? deviceTime.Value : state.TimeSeconds + interval;
         if (!double.IsFinite(endVelocity) || interval > 0 && endTime == state.TimeSeconds)
@@ -252,13 +275,26 @@ public sealed class PrescribedPathSimulation
         {
             endVelocity = 0; // Rounded evaluation of the endpoint of a stop-limited substep.
         }
-        if (interval == 0 && status == PrescribedPathStepStatus.Stopped)
+        if (interval == 0 && stopped)
         {
             throw new ArithmeticException("The prescribed-path stop time is not representable.");
         }
         return new(new(endTime, station, endVelocity, direction), forces, status);
 
         double Travel(double t) => System.Math.FusedMultiplyAdd(0.5 * directedAcceleration, t, directedSpeed) * t;
+    }
+
+    // Return (v² + 2ad) / 2^(2e). Power-of-two scaling preserves the factors
+    // near cancellation. Recover the rounding error in v² with a second FMA.
+    private static double BrakingDiscriminant(double speed, double acceleration, double distance, out int e)
+    {
+        e = System.Math.ILogB(speed);
+        int d = System.Math.ILogB(distance);
+        double v = System.Math.ScaleB(speed, -e);
+        double twiceA = System.Math.ScaleB(acceleration, 1 + d - 2 * e);
+        double square = v * v;
+        return System.Math.FusedMultiplyAdd(twiceA, System.Math.ScaleB(distance, -d), square)
+            + System.Math.FusedMultiplyAdd(v, v, -square);
     }
 
     // The rationalized first root avoids subtracting nearly equal speeds at small travel.

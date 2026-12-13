@@ -12,9 +12,14 @@ namespace QuantumDynamix.Physics;
 public static class ConstrainedMultibodyIntegrator
 {
     /// <summary>Advances the complete system or throws without modifying the input snapshot.</summary>
+    /// <param name="system">Rigid bodies and bilateral joints defining the system.</param>
+    /// <param name="state">Initial poses and velocities in system body order.</param>
+    /// <param name="time">Finite start time in seconds.</param>
+    /// <param name="step">Positive time increment in seconds with distinct midpoint and endpoint.</param>
     /// <param name="evaluateLoads">External world forces and COM torques for every body. Receives normalized
     /// physical poses, including off-manifold midpoint trials. Must be deterministic and side-effect free;
     /// Newton and finite differences can evaluate the same time many times at different states.</param>
+    /// <param name="settings">Convergence tolerances and work limits, or null for the default settings.</param>
     public static ConstrainedStepResult Step(MultibodySystem system, MultibodyState state,
         double time, double step, Func<double, MultibodyState, IReadOnlyList<RigidBodyLoads>> evaluateLoads,
         ConstrainedSolverSettings? settings = null)

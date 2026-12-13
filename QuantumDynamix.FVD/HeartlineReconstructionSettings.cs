@@ -53,16 +53,25 @@ public sealed class HeartlineReconstructionRequest
         TimeAccelerationBounds = timeAccelerationBounds;
     }
 
+    /// <summary>Ordered authored acceleration regions.</summary>
     public IReadOnlyList<Region> Regions { get; }
+    /// <summary>Identifier of the lateral acceleration profile.</summary>
     public string LateralChannelId { get; }
+    /// <summary>Identifier of the vertical acceleration profile.</summary>
     public string VerticalChannelId { get; }
+    /// <summary>Forward motion used to map time and distance.</summary>
     public LongitudinalTrajectory LongitudinalTrajectory { get; }
+    /// <summary>World pose before applying authored roll.</summary>
     public RigidPose3d InitialUnbankedPose { get; }
+    /// <summary>Authored roll profile in radians.</summary>
     public ScalarTimeline? Banking { get; }
+    /// <summary>Authoring time at start in seconds.</summary>
     public double? AuthoringTimeAtStartSeconds { get; }
+    /// <summary>Supplied acceleration enclosures for time-domain motion.</summary>
     public Func<LongitudinalAccelerationBinding, double, double, AccelerationRange?>? TimeAccelerationBounds { get; }
 }
 
+/// <summary>Numerical limits and join controls for forward integration.</summary>
 public sealed class HeartlineReconstructionSettings
 {
     /// <param name="accelerationJoinTolerances">One to four tolerances starting at order zero. Units are m/s²
@@ -84,17 +93,27 @@ public sealed class HeartlineReconstructionSettings
         PermittedCurvatureStepCoordinates = Array.AsReadOnly(steps);
     }
 
+    /// <summary>Permitted changes at acceleration channel boundaries.</summary>
     public IReadOnlyList<double> AccelerationJoinTolerances { get; }
+    /// <summary>Coordinates at which sided curvature steps are explicitly permitted.</summary>
     public IReadOnlyList<double> PermittedCurvatureStepCoordinates { get; }
+    /// <summary>Position tolerance in metres.</summary>
     public required double PositionToleranceMetres { get; init; }
+    /// <summary>Frame angle tolerance in radians.</summary>
     public required double FrameAngleToleranceRadians { get; init; }
+    /// <summary>Curvature tolerance in inverse metres.</summary>
     public required double CurvatureTolerancePerMetre { get; init; }
+    /// <summary>Unbanked roll rate tolerance in rad/m.</summary>
     public required double UnbankedRollRateToleranceRadiansPerMetre { get; init; }
     /// <summary>Allowed difference between the two bank values at a join, in radians. The original values are retained.</summary>
     public required double BankJoinToleranceRadians { get; init; }
+    /// <summary>Station mapping tolerance in metres.</summary>
     public required double StationMappingToleranceMetres { get; init; }
+    /// <summary>Time mapping tolerance in seconds.</summary>
     public required double TimeMappingToleranceSeconds { get; init; }
+    /// <summary>Minimum forward speed in m/s.</summary>
     public required double MinimumForwardSpeedMetresPerSecond { get; init; }
+    /// <summary>Maximum step in metres.</summary>
     public required double MaximumStepMetres { get; init; }
     /// <summary>Total M3 work per reconstruction or independent sample query.
     /// Each M2 query retains its own existing work limit.</summary>
@@ -115,26 +134,37 @@ public sealed class HeartlineReconstructionSettings
     }
 }
 
+/// <summary>Acceptance limits for constrained fitting and sampled forward verification.</summary>
 public sealed class HeartlineFitSettings
 {
+    /// <summary>Position tolerance in metres.</summary>
     public required double PositionToleranceMetres { get; init; }
+    /// <summary>Tangent tolerance in radians.</summary>
     public required double TangentToleranceRadians { get; init; }
+    /// <summary>Curvature tolerance in inverse metres.</summary>
     public required double CurvatureTolerancePerMetre { get; init; }
+    /// <summary>Banked frame tolerance in radians.</summary>
     public required double BankedFrameToleranceRadians { get; init; }
+    /// <summary>Bank roll tolerance in radians.</summary>
     public required double BankRollToleranceRadians { get; init; }
+    /// <summary>Station drift tolerance in metres.</summary>
     public required double StationDriftToleranceMetres { get; init; }
     /// <summary>Positive absolute tolerances in m/s², ordered forward, left, up.</summary>
     public required Vector3d CoordinateAccelerationTolerancesMetresPerSecondSquared { get; init; }
 
+    /// <summary>Minimum continuity order at ordinary interior knots.</summary>
     public int MinimumContinuousKnotOrder { get; init; } = 2;
     /// <summary>Positive regularity margin in fitted metres per source metre.</summary>
     public required double MinimumParameterSpeed { get; init; }
+    /// <summary>Distance quadrature controls for the fitted curve.</summary>
     public required QuadratureSettings ArcLengthSettings { get; init; }
+    /// <summary>Frame transport tolerance in radians.</summary>
     public required double FrameTransportToleranceRadians { get; init; }
     /// <summary>Maximum spacing of independent fit probes in local source metres. Residuals describe sampled stations.</summary>
     public required double MaximumVerificationSpacingMetres { get; init; }
     /// <summary>Total forward verification samples across all candidate fits, counting each side separately.</summary>
     public required int MaximumVerificationSamples { get; init; }
+    /// <summary>Upper limit on the fitted control polygon size.</summary>
     public required int MaximumControlPoints { get; init; }
     /// <summary>Maximum number of candidate fits, including the initial fit.</summary>
     public required int MaximumRefinementPasses { get; init; }

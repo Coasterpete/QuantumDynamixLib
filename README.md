@@ -8,16 +8,30 @@ provide the engineering DLL, a companion mathematics DLL, and XML API
 documentation.
 
 **QUANTUM DYNAMIX** is a separate planned desktop application. It will consume
-the compiled SDK through its public APIs and own the editor, rendering,
-interaction, and project workflows.
+the compiled SDK through its public APIs. The application will own the Avalonia
+editor and project workflows and coordinate separate scripting, rendering and audio
+components. CPU binary64 remains authoritative for engineering calculations.
+[Future architecture](docs/FutureArchitecture.md)
 
 ## Current development source
 
-The `main` branch includes the expanded scalar functions, analytic derivatives
-through third order, and conservative range diagnostics. This source was
-qualified with 759 tests in Debug and Release. The local companion package is
-`QuantumDynamix.Mathematics 0.1.1-functions.1` with assembly version `0.1.0.0`.
-[Mathematical functions](docs/MathematicalFunctions.md) · [SDK programming handbook source](docs/SDKProgrammingHandbook.md) · [ProjectPD mathematics handoff](docs/ProjectPDMathematicsHandoff.md)
+The committed mathematical function expansion at `34ffcdd` adds analytic
+derivatives through third order, composed profiles, and conservative range
+diagnostics. Its recorded Debug and Release suites passed 759 cases. Its local
+companion package, `QuantumDynamix.Mathematics 0.1.1-functions.1`, retains assembly
+version `0.1.0.0`. [Mathematical functions](docs/MathematicalFunctions.md) · [ProjectPD mathematics handoff](docs/ProjectPDMathematicsHandoff.md)
+
+The local Beta checkpoint adds public windowed FVD preview, directed track and
+route geometry, an independent simulation clock, accepted engineering records,
+parameterized loads, and frozen Coulomb verification. The recorded Level A/B
+two-train operating fixture passed with matching accepted records across
+offline and paced runs. The Level C regression suite checks reduced certificates
+and preserves unresolved outcomes. Both representative 24-wheel payloads stop
+at the first production Coulomb step, and the two 36 m runs remain open. Later
+independent research established existence and passed the frozen velocity and
+whole-train linear impulse checks for both saved 1 ms entrances. The production
+certificate still needs integration. Alpha 3 remains the published SDK.
+[Checkpoint and evidence](docs/BetaCheckpoint.md) · [Independent entrance verification](docs/B2FrozenEntranceContactVerification.md) · [Capability matrix](docs/EngineeringCapabilityMatrix.md) · [SDK programming handbook](docs/SDKProgrammingHandbook.md)
 
 ## Published Alpha 3 SDK
 
@@ -264,15 +278,17 @@ Reconstruction `WorkUsed` stayed at **4,320,117** across all four steps.
 The report records the numerical comparisons and timing ranges.
 [M3.3 Phase 2 benchmark report](docs/M3.3Phase2Benchmark.md)
 
-## Provisional SDK roadmap
+## SDK roadmap
 
-- **Alpha 1 — Computational Performance Foundation**
-- **Alpha 2 — Advanced Computational Geometry**
-- **Alpha 3 — Consolidated Rapid Engineering Development**
-- **Beta — Tentative integration, performance optimization, broader physical validation, and stabilization**
-- **1.0.0 — Stable SDK, subject to maturity**
+The [development roadmap](docs/DevelopmentRoadmap.md) preserves Alpha 1–3 and the historical M1–M3.x identifiers, maps B-series and A-series work to internal phases, and records the gates for each remaining milestone.
 
-Production GPU integration requires separate approval. Future release timing is provisional.
+- **M4 — Physics and Vehicle Mechanics.** Integrate the production contact certificate, qualify continuous contact and the representative course, and extend route-aware kinematics and articulation.
+- **M5 — High-Level Engineering SDK.** Build on the existing geometry, FVD, vehicle, operations and records APIs. Scoped Level A/B workflows can advance independently of Level C qualification.
+- **M6 — Production Computation.** Measure and improve accepted CPU workloads, incremental authoring and real-time kinematic operation. Evaluate optional compute against representative evidence.
+- **M7 — Beta Integration and Qualification.** Requalify the supported workflows and exact staged DLL pair. Representative Level C remains the blocking engineering gate.
+- **M8 — Version 1.0.0.** Stabilize the supported public API and numerical contracts, documentation, packaging, platform coverage and maintenance policy.
+
+The optional seeded arc-length experiments and standalone GPU probes carry their own measured scope. The planned Zenith.NET renderer, scripting runtime and audio engine are separate future work. [GPU probe results](docs/Alpha3ZenithComputeFeasibility.md) · [Future architecture](docs/FutureArchitecture.md)
 
 ### Alpha 2 limits
 

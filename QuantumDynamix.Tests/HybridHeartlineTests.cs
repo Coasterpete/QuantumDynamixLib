@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using QuantumDynamix.FVD;
 using QuantumDynamix.Geometry;
@@ -125,6 +126,86 @@ public sealed class HybridHeartlineTests
         Assert.IsTrue(result.Endpoint!.Value.Matches);
         Assert.IsFalse(result.IsFeasible);
         Assert.IsNotNull(result.Candidate);
+    }
+
+    [TestMethod]
+    public void MixedGeometryDistanceTimeClosureUsesFourIndependentPerturbations()
+    {
+        const double radius = 50;
+        const double speed = 10;
+        double quarter = System.Math.PI * radius / 2;
+        double halfTime = 2 * quarter / speed;
+        var initial = new HybridHeartlineStart(RigidPose3d.Identity, speed);
+        Vector3d gravity = new(0, 0, -9.81);
+        var tolerances = new HybridHeartlineTolerances();
+        var curve = SplineCurve3d.Clamped([default, new(radius, 0, 0), new(radius, radius, 0)], 2,
+            [1, System.Math.Sqrt(0.5), 1]);
+        var track = new HeartlineTrack(curve, Vector3d.UnitZ, TrackOffsetProfile.Constant(default, 2 * quarter));
+        HybridHeartlineRegion first = HybridHeartlineRegion.GeometryAuthored("geometry", track, (v, _) =>
+        {
+            double length = track.HeartlineStations.Length;
+            var region = new Region(ProfileDomain.Distance, 0, length,
+                new Dictionary<string, ScalarTimeline> { ["a"] = new(ProfileDomain.Distance, [ScalarFunctions.Constant(0, length, 0)]) });
+            return new LongitudinalAccelerationProfile([new(region, "a")], 0, [0, 0, 0, 0])
+                .IntegrateDistance(v, new(1e-9, 1e-9, 32, 100_000));
+        });
+        var integration = new InverseHeartlineSettings { MaximumStep = 0.5,
+            PositionToleranceMetres = 1e-6, OrientationToleranceRadians = 1e-7 };
+        var variables = new OptimizationVariable[] { new(0.1, -0.5, 0.5), new(0.1, -0.5, 0.5),
+            new(0.1, -0.5, 0.5), new(0.1, -0.5, 0.5) };
+        var nominal = new HybridHeartlineSession().Build(0, Candidate([0, 0, 0, 0]), initial, gravity, tolerances);
+        Assert.AreEqual(HybridHeartlineStatus.Completed, nominal.Status, nominal.Message);
+        Assert.IsTrue(HybridHeartlineSession.CheckClosure(nominal, tolerances).Matches);
+        Assert.AreEqual(2 * System.Math.PI * radius, nominal.Regions[^1].Exit.StationMetres, 1e-6);
+
+        var smoothEndpoint = new NonlinearOptimizationProblem(variables, 4, 0, 0,
+            (values, residuals, _, _) =>
+            {
+                var candidate = new HybridHeartlineSession().Build(0, Candidate(values), initial, gravity, tolerances);
+                if (candidate.Status != HybridHeartlineStatus.Completed) { return false; }
+                var exit = candidate.Regions[^1].Exit;
+                residuals[0] = exit.RiderPose.Position.X;
+                residuals[1] = exit.RiderPose.Position.Y;
+                residuals[2] = exit.RiderPose.Position.Z;
+                residuals[3] = 10 * (exit.SpeedMetresPerSecond - speed);
+                return true;
+            });
+        var start = NonlinearOptimizer.Minimize(smoothEndpoint, [[0.12, -0.10, 0.08, 0.10]],
+            new NonlinearOptimizationOptions { MaximumEvaluations = 1_500 });
+        var result = HybridHeartlineOptimizer.Optimize((values, _) => Candidate(values), variables,
+            [start.Variables!.ToArray()], initial, gravity, tolerances,
+            options: new NonlinearOptimizationOptions { MaximumEvaluations = 900 });
+        Assert.IsTrue(result.IsFeasible, $"{result.Optimization.Status} {result.Optimization.MaximumConstraintViolation} {result.Endpoint}");
+        var fresh = new HybridHeartlineSession().Build(0, Candidate(result.Optimization.Variables!.ToArray()), initial, gravity, tolerances);
+        Assert.IsTrue(HybridHeartlineSession.CheckClosure(fresh, tolerances).Matches);
+        TestMath.Near(default, fresh.Regions[^1].Exit.RiderPose.Position, 1e-3);
+        var timeSamples = nominal.Regions[^1].Reconstruction!.Samples;
+        InverseHeartlineSample interior = timeSamples[timeSamples.Count / 2];
+        double angle = System.Math.PI + speed * interior.ElapsedSeconds / radius;
+        TestMath.Near(new(radius * System.Math.Sin(angle), radius * (1 - System.Math.Cos(angle)), 0),
+            interior.RiderPose.Position, 1e-5);
+        TestMath.Near(new(0, 2, 9.81), interior.RiderSpecificForce, 1e-9);
+
+        var infeasible = HybridHeartlineOptimizer.Optimize((v, _) => Candidate([0, 0, 0, v[0]]), [new(0.1, 0.35, 0.5)],
+            [[0.4]], initial, gravity, tolerances, options: new NonlinearOptimizationOptions { MaximumEvaluations = 50 });
+        Assert.IsFalse(infeasible.IsFeasible);
+        // Integral of 256*u^4*(1-u)^4 on [0,1] equals 256/630.
+        Assert.IsGreaterThan(tolerances.SpeedMetresPerSecond, 0.35 * halfTime * 256 / 630);
+
+        IReadOnlyList<HybridHeartlineRegion> Candidate(ReadOnlySpan<double> v) =>
+            [first, ForceRegion("distance", ProfileDomain.Distance, quarter, v[0], v[2], 0),
+             ForceRegion("time", ProfileDomain.Time, halfTime, v[1], 0, v[3])];
+
+        HybridHeartlineRegion ForceRegion(string id, ProfileDomain domain, double end, double lateral, double vertical, double tangential) =>
+            HybridHeartlineRegion.ForceAuthored(id, new(Bump(domain, end, 2, lateral), Bump(domain, end, 9.81, vertical),
+                tangentialCoordinateAcceleration: Bump(domain, end, 0, tangential)), integration);
+
+        static ScalarTimeline Bump(ProfileDomain domain, double end, double baseline, double amplitude)
+        {
+            var polynomial = ScalarFunctions.Polynomial(0, 1, [baseline, 0, 0, 0, amplitude * 256, -amplitude * 1024,
+                amplitude * 1536, -amplitude * 1024, amplitude * 256]);
+            return new(domain, [ScalarFunctions.Remap(polynomial, 0, end)]);
+        }
     }
 
     private static HybridHeartlineRegion Force(string id, double duration, double lateral) =>

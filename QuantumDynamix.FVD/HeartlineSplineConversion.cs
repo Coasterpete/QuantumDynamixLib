@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using QuantumDynamix.Geometry;
 using QuantumDynamix.Math;
@@ -14,6 +15,7 @@ namespace QuantumDynamix.FVD;
 
 internal sealed class HeartlineSplineConversion(ReconstructedHeartline source, HeartlineFitSettings settings)
 {
+    private static readonly ActivitySource DiagnosticSource = new("QuantumDynamix.FVD");
     private const int Degree = 5;
     private const int EndpointMultiplicity = Degree + 1;
     private readonly SortedDictionary<double, int> knots = new();
@@ -143,7 +145,11 @@ internal sealed class HeartlineSplineConversion(ReconstructedHeartline source, H
                     HeartlineFitMapping.Bank(source, map), null, settings.FrameTransportToleranceRadians);
                 stage = "Forward FVD verification";
                 var verification = new HeartlineFitVerification(source, settings, track, boundaries);
-                bool finished = verification.Verify(ref verificationSamples);
+                bool finished;
+                using (DiagnosticSource.StartActivity("VerifyFittedHeartline"))
+                {
+                    finished = verification.Verify(ref verificationSamples);
+                }
                 if (!finished)
                 { return Result(null, verification.IncompleteVerification); }
 

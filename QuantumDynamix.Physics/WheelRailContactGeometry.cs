@@ -13,6 +13,7 @@ namespace QuantumDynamix.Physics;
 /// contact force, vehicle guidance, continuous collision detection, or geometry repair is inferred.</summary>
 public static class WheelRailContactGeometry
 {
+    /// <summary>Searches declared smooth patches at the supplied state. Unresolved geometry throws ContactSolveException. No continuous separation is implied.</summary>
     public static WheelRailGeometryResult Query(WheelRailContactSystem system, MultibodyState state,
         ContactGeometrySettings? settings = null) => Query(system, state, settings, null);
 

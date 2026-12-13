@@ -4,23 +4,35 @@ using QuantumDynamix.Math;
 
 namespace QuantumDynamix.Physics;
 
+/// <summary>Stage or condition preventing a constrained result.</summary>
 public enum ConstrainedSolveFailure
 {
+    /// <summary>The constraint system failed the rank or pivot check.</summary>
     SingularConstraints,
+    /// <summary>The linear system failed its numerical acceptance checks.</summary>
     LinearSolve,
+    /// <summary>The nonlinear iteration failed to establish an accepted solution.</summary>
     NonlinearSolve,
+    /// <summary>Pose correction failed to satisfy the constraints.</summary>
     PositionProjection,
+    /// <summary>Velocity correction failed to satisfy the constraints.</summary>
     VelocityProjection,
+    /// <summary>Initial data violate the required constraints.</summary>
     InconsistentInitialState,
+    /// <summary>A numerical check failed. No successful result can be inferred.</summary>
     NumericalFailure,
+    /// <summary>The joint configuration is outside the supported domain.</summary>
     UnsupportedJointConfiguration
 }
 
 /// <summary>A failed calculation never returns a partially advanced state.</summary>
 public sealed class ConstrainedSolveException : InvalidOperationException
 {
+    /// <summary>Failure classification or detail for the attempted operation.</summary>
     public ConstrainedSolveFailure Failure { get; }
+    /// <summary>Calculation stage at which the failure was detected.</summary>
     public string Stage { get; }
+    /// <summary>Number of iterations performed.</summary>
     public int Iterations { get; }
     /// <summary>Residual in the stage's stated units; a singular solve reports its scaled pivot.</summary>
     public double Residual { get; }
@@ -51,15 +63,22 @@ public readonly record struct ConstraintDiagnostics(double MaximumPositionError,
 /// <summary>Instantaneous world reaction at the evaluated state: force on A (N), and COM torques (N*m).</summary>
 public readonly record struct SphericalJointReaction(Vector3d ForceOnA, Vector3d TorqueOnA, Vector3d TorqueOnB)
 {
+    /// <summary>World force on body B in newtons.</summary>
     public Vector3d ForceOnB => -ForceOnA;
 }
 
+/// <summary>Instantaneous constrained motion and physical reactions.</summary>
 public sealed class ConstrainedDynamicsResult
 {
+    /// <summary>Instantaneous pose and velocity rates in body order.</summary>
     public ReadOnlyCollection<RigidBodyDerivative> Derivatives { get; }
+    /// <summary>Per-body constraint force and torque in N and NÂ·m.</summary>
     public ReadOnlyCollection<RigidBodyLoads> ConstraintLoads { get; }
+    /// <summary>Reactions in spherical joint order.</summary>
     public ReadOnlyCollection<SphericalJointReaction> JointReactions { get; }
+    /// <summary>Reactions in hinge order.</summary>
     public ReadOnlyCollection<RevoluteJointReaction> RevoluteJointReactions { get; }
+    /// <summary>Numerical evidence for the returned result and any unresolved checks.</summary>
     public ConstraintDiagnostics Diagnostics { get; }
 
     internal ConstrainedDynamicsResult(RigidBodyDerivative[] derivatives, RigidBodyLoads[] loads,
@@ -92,13 +111,17 @@ public readonly record struct ConstrainedStepDiagnostics(int MidpointIterations,
     public double BeforeProjectionAngularVelocityError { get; internal init; }
 }
 
+/// <summary>Accepted multibody state with projection evidence.</summary>
 public sealed class ConstrainedStepResult
 {
     internal MultibodyState UnprojectedState { get; }
+    /// <summary>Accepted endpoint with constraints restored.</summary>
     public MultibodyState State { get; }
     /// <summary>Recomputed instantaneous reactions/derivatives at the accepted endpoint, not timestep averages.</summary>
     public ConstrainedDynamicsResult AcceptedDynamics { get; }
+    /// <summary>Numerical state changes required to restore constraints.</summary>
     public ReadOnlyCollection<BodyProjectionCorrection> ProjectionCorrections { get; }
+    /// <summary>Numerical evidence for the returned result and any unresolved checks.</summary>
     public ConstrainedStepDiagnostics Diagnostics { get; }
 
     internal ConstrainedStepResult(MultibodyState state, ConstrainedDynamicsResult dynamics,

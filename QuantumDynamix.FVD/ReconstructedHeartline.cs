@@ -65,12 +65,15 @@ public sealed class ReconstructedHeartline
         LengthMetres = coverageEnd ?? inputs.Motion.Length;
     }
 
+    /// <summary>Length in metres.</summary>
     public double LengthMetres { get; }
     /// <summary>Original M2 station at local station zero, in metres.</summary>
     public double AuthoredStartStationMetres => inputs.Motion.OriginStation;
+    /// <summary>Independent variable used by the transverse profiles.</summary>
     public ProfileDomain TransverseDomain => inputs.TransverseDomain;
     /// <summary>Resolved breakpoints and endpoints in local numerical metres.</summary>
     public IReadOnlyList<double> BoundaryStationsMetres { get; }
+    /// <summary>Numerical evidence for the returned result and any unresolved checks.</summary>
     public HeartlineReconstructionDiagnostics Diagnostics { get; }
 
     internal IReadOnlyList<double> CurvatureSteps => inputs.CurvatureSteps;
