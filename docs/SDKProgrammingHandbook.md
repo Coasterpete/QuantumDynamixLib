@@ -7,7 +7,7 @@
 Use the [standalone consumer](../tools/EngineeringConsumer/Program.cs) with a matched Release pair. From the checkout root in PowerShell, run
 
 ```powershell
-dotnet run --project tools/EngineeringConsumer -c Release "-p:SdkDirectory=$pwd/artifacts/m5/sdk" -- --benchmark
+dotnet run --project tools/EngineeringConsumer -c Release "-p:SdkDirectory=$pwd/artifacts/m6/final/sdk" -- --benchmark
 ```
 
 The project has two assembly references and no SDK project references. You can copy its project and Program.cs together and pass the absolute directory containing the DLLs and XML. Omit `--benchmark` for the checks alone. The fixture tolerances are numerical regression inputs. Choose settings for your own acceptance criteria.
@@ -36,6 +36,14 @@ Use `TrackEditor.Apply` with the current revision and a strictly newer submissio
 `MotionPlan.OnPath` integrates fixed-offset masses on an identity-mapped open path. A drive can change the speed. `MotionPlan.Timed` uses a time profile from elapsed zero and reports device demand only. Never add demand to a prescribed acceleration. Route distance increases through ordered visits. Reversing reduces position and increases travelled distance. Stops and device transitions can split a nominal tick. Station dwell and reservations use explicit operating events. Entry denial preserves the accepted prefix and supplies no physical braking model.
 
 Check `AdvanceReport.Clock.Status` and accepted time before reading `Latest`. Drain a positive-capacity recorder with `TryRead` to prevent backpressure. Use a single writer. Capture and restore against the same prepared model with a distinct run ID. The restored session inherits pause state and starts with an empty output queue. Restart returns an independent run from the initial inputs.
+
+#### Session cost and replay
+
+A prepared model can share guides with the same ordered rail sequence. Wheel phase uses signed travel from the original reference. For example, a wheel of radius 0.2 m travelling 2 m along its guide turns 10 rad in magnitude. Axle alignment supplies the sign. A path with default bank and built-in constant offsets can retain one reference integral. Changed references still use their own distances. Rebuild the model for a new track revision.
+
+In a commanded run, each trial starts from the last accepted operations state. Localization precedes commands at that time. The budget still counts the full logical history. With one starting localization, two updates and one reservation at the second update, the third frame has a logical count of four even though its `Operations` contains two entries. Capture and restore preserve this count. Check the interruption and accepted time before retrying.
+
+Run the consumer with `--scale` for the 3 km line and circular revisit checks. The [M6 measurements](M6Implementation.md) separate preparation, accepted steps and checkpoint capture. A nominal integration interval describes simulation time. It cannot guarantee a wall-clock deadline.
 
 Each chassis or seat query returns an `EngineeringResult<MotionReading>`. A successful pose can still have unavailable derivatives. Inspect each channel's validity and reason before accessing its nullable value. Sensor orientation maps local to world. Subtract world gravity before rotating acceleration into the sensor frame. For a radius of 10 m and speed of 4 m/s, angular speed is 0.4 rad/s. An inside seat at 9 m radius experiences 9 × 0.4² = 1.44 m/s² inward. The repeated-visit consumer checks this analytically. See the [M5 report](M5Implementation.md) for the tested domain and open gates.
 
@@ -73,6 +81,8 @@ Console.WriteLine($"Backward error {solved.BackwardError:E3}");
 The solution is (1, 2). The square brackets in [6, 7] create the two elements read as the right-hand side. The matrix and right-hand side must use compatible scales and units. [Numerical solver guide](Alpha3NumericalSolvers.md)
 
 ## Windowed force-vector preview
+
+Keep the accepted track while drawing a preview. Inspect the revision, status and coverage before sampling. A newer submission can supersede work in progress. Budget exhaustion can leave only a prefix. First requests and edits that invalidate several regions can exceed 50 ms. Measure through consumption of all requested points and report preparatory work separately. Review the verified fit and its diagnostics before adopting geometry.
 
 Create one `FvdPreviewSession` per editing lineage. Construct a `HeartlineReconstructionRequest` with the current regions, motion and bank inputs. Submit increasing revisions with a window in local heartline metres and a work limit. The SDK owns its checkpoints and uses unchanged inputs to reuse accepted history. A callback shared by multiple results must keep its captures immutable for those results' lifetimes.
 
