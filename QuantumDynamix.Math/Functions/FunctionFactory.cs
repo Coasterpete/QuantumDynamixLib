@@ -18,8 +18,9 @@ public sealed class ScalarFunction : IScalarFunction
     public double Maximum => Kernel.Maximum;
     /// <inheritdoc/>
     public IReadOnlyList<double> Breakpoints => Kernel.Breakpoints;
-    internal ScalarFunction(MathFunction function)
-    { Kernel = function.Kernel; Category = function.Category; }
+    internal bool RetainsExternalFunction { get; }
+    internal ScalarFunction(MathFunction function, bool retainsExternalFunction = false)
+    { Kernel = function.Kernel; Category = function.Category; RetainsExternalFunction = retainsExternalFunction; }
 
     /// <inheritdoc/>
     public ScalarJet Evaluate(double argument, EvaluationSide side = EvaluationSide.Automatic) =>
@@ -52,18 +53,34 @@ public static class ScalarFunctions
 
     /// <summary>Maps a new finite interval to the source interval. A reversal also reverses sided evaluation.</summary>
     public static ScalarFunction Remap(IScalarFunction function, double minimum, double maximum, double scale = 1, double offset = 0, bool reverse = false) =>
-        new(Wrap(function).Remap(minimum, maximum, scale, offset, reverse));
+        new(Wrap(function).Remap(minimum, maximum, scale, offset, reverse), External(function));
 
     /// <summary>Joins exactly contiguous pieces on an arbitrary parameter domain.</summary>
     public static ScalarFunction Piecewise(IEnumerable<IScalarFunction> pieces, bool allowDiscontinuities = false)
     {
         ArgumentNullException.ThrowIfNull(pieces);
-        return new(MathFunction.Piecewise(pieces.Select(Wrap), allowDiscontinuities));
+        bool external = false;
+        MathFunction WrapPiece(IScalarFunction piece)
+        {
+            external |= External(piece);
+            return Wrap(piece);
+        }
+        var result = MathFunction.Piecewise(pieces.Select(WrapPiece), allowDiscontinuities);
+        return new(result, external);
     }
 
     /// <summary>Composes outer(inner(x)). Supply a complete approach certificate when breakpoints cannot be discovered.</summary>
     public static ScalarFunction Compose(IScalarFunction outer, IScalarFunction inner, IEnumerable<CompositionContact>? contacts = null) =>
-        new(MathFunction.Compose(Wrap(outer), Wrap(inner), contacts));
+        new(MathFunction.Compose(Wrap(outer), Wrap(inner), contacts), External(outer) || External(inner));
+
+    internal static bool External(IScalarFunction function) => function switch
+    {
+        ScalarFunction scalar => scalar.RetainsExternalFunction,
+        FunctionSegment segment => External(segment.Function),
+        ScalarTimeline timeline => timeline.Segments.Any(External),
+        EasingFunction => false,
+        _ => true
+    };
 
     internal static MathFunction Wrap(IScalarFunction function)
     {
