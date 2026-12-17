@@ -114,6 +114,13 @@ public sealed class PrescribedPathSimulation
             .Distinct().Order().ToArray() ?? [];
     }
 
+    internal PrescribedPathSimulation(HeartlineTrack track, IEnumerable<PrescribedPathCar> cars,
+        Vector3d gravity, TrackDeviceSet devices, IEnumerable<double> operationalBoundaries)
+        : this(track, cars, gravity, devices)
+    {
+        stationTransitions = stationTransitions.Concat(operationalBoundaries).Distinct().Order().ToArray();
+    }
+
     /// <summary>Gets the authoritative open heartline.</summary>
     public HeartlineTrack Track { get; }
     /// <summary>Gets the supplied gravity vector, in m/s².</summary>

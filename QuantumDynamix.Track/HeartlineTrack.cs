@@ -16,6 +16,7 @@ public sealed record TrackFeature(string Id, double Parameter);
 /// <summary>Externally supplied offsets in the banked forward/left/up frame, as functions of heartline metres.</summary>
 public sealed class TrackOffsetProfile
 {
+    internal bool IsBuiltInConstant { get; private init; }
     /// <summary>Component along the local tangent.</summary>
     public IScalarFunction Forward { get; }
     /// <summary>Component along the local left axis.</summary>
@@ -37,7 +38,7 @@ public sealed class TrackOffsetProfile
     {
         return new(new CustomFunction(0, maximumStation, (_, _) => new(offset.X)),
             new CustomFunction(0, maximumStation, (_, _) => new(offset.Y)),
-            new CustomFunction(0, maximumStation, (_, _) => new(offset.Z)));
+            new CustomFunction(0, maximumStation, (_, _) => new(offset.Z))) { IsBuiltInConstant = true };
     }
     internal Vector3d Derivative(double station, int order, EvaluationSide side) => new(
         Forward.Evaluate(station, side).Derivative(order), Left.Evaluate(station, side).Derivative(order), Up.Evaluate(station, side).Derivative(order));
