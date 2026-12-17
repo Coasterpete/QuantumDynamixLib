@@ -108,6 +108,14 @@ public sealed class KinematicMechanicsTests
         {
             var path = new KinematicWheelPath(route, [id, id], 1e-9, quadrature);
             const double reference = 4, at = 12;
+            // Race distinct phase anchors on the same prepared path.
+            System.Threading.Tasks.Parallel.For(0, 16, i =>
+            {
+                double origin = reference + i % 2;
+                var reading = At(at, origin, i);
+                Assert.AreEqual(i + axleSign * (at - origin) / radius * effectiveGuideRadius / rollingRadius,
+                    reading.PhaseRadians, 1e-9);
+            });
             var advanced = At(at, reference, 0);
             Assert.AreEqual(1, advanced.Visit.VisitIndex);
             Assert.AreEqual((at - reference) / radius * effectiveGuideRadius, advanced.SignedGuideTravelMetres, 1e-10);
