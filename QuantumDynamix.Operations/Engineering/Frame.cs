@@ -22,7 +22,7 @@ namespace QuantumDynamix.Engineering;
 
 
 internal sealed record Accepted(PrescribedPathState State, EngineeringFrame Frame,
-    RideOperationalEvent[] History, Dictionary<string, int> Branches, Dictionary<string, double> WheelOrigins);
+    RideOperations.SessionState Operations, int EventCount, int NextCommand, Dictionary<string, int> Branches, Dictionary<string, double> WheelOrigins);
 
 /// <summary>Accepted observations sharing one time and run identity.</summary>
 public sealed class EngineeringFrame
@@ -86,7 +86,7 @@ public sealed class EngineeringFrame
         SignedSpeedMetresPerSecond = state.VelocityMetresPerSecond;
         TravelledMetres = previous == null ? 0 : previous.TravelledMetres + System.Math.Abs(station - previous.Position.Metres);
         Devices = devices;
-        Blocks = Copy(replay.Blocks);
+        Blocks = replay.Blocks;
         Operations = operations;
         GeometryRoutePosition Locate(double s) => model.Route.Locate(s, s == 0 ? EvaluationSide.Right : s == model.Route.LengthMetres ? EvaluationSide.Left : source.Side);
         Visit = Locate(station);
@@ -97,12 +97,17 @@ public sealed class EngineeringFrame
         foreach (var chord in plan.Chords)
         {
             token.ThrowIfCancellationRequested();
-            var car = train.Cars.Single(x => x.Id == chord.CarId);
+            var car = model.Cars[chord.CarId];
             double lead = stations[car.FrontBogie];
             var front = car.Design.FrontPinInCar.Position;
             var rear = car.Design.RearPinInCar.Position;
             Require(front.X > rear.X && front.Y == rear.Y && front.Z == rear.Z && solved.Add(car.RearBogie), car.Id, Problem.Unsupported);
-            var ranges = chord.Branches.Select(b => new TrailingAxleBranch(lead - b.FarthestBehindMetres, lead - b.NearestBehindMetres)).ToArray();
+            var ranges = new TrailingAxleBranch[chord.Branches.Count];
+            for (int i = 0; i < ranges.Length; i++)
+            {
+                var branch = chord.Branches[i];
+                ranges[i] = new(lead - branch.FarthestBehindMetres, lead - branch.NearestBehindMetres);
+            }
             meter.Check(plan.MaximumChordEvaluations);
             var fit = ArticulatedPathPlacement.PlaceOnRoute(model.Route, lead, front.X - rear.X, ranges, plan.PositionToleranceMetres,
                 plan.MaximumChordEvaluations, branches.TryGetValue(car.Id, out int index) ? index : chord.PreferredBranch, token);
@@ -137,7 +142,7 @@ public sealed class EngineeringFrame
             }
         foreach (var j in plan.Joints)
         {
-            var car = train.Cars.Single(x => x.Id == j.CarId);
+            var car = model.Cars[j.CarId];
             var parent = Compose(bogies[j.ParentBogieId], j.ParentAttachment);
             var guides = j.Guides.Select(g => new KinematicGuideTarget(g.PointInChildMetres, bogies[g.BogieId].TransformPoint(g.PointInBogieMetres))).ToArray();
             Require(guides.Length > 0, j.CarId, Problem.MissingGuide);
@@ -150,7 +155,7 @@ public sealed class EngineeringFrame
             Require(result.ChildWorldPose.HasValue, j.CarId, Problem.Infeasible, result.Status.ToString());
             cars.Add(j.CarId, result.ChildWorldPose.Value);
         }
-        Vector3d Pin(string id) => bogies[id].TransformPoint(train.Bogies.Single(b => b.Id == id).Design.PinInBogie.Position);
+        Vector3d Pin(string id) => bogies[id].TransformPoint(model.Bogies[id].Design.PinInBogie.Position);
         EvaluationSide LocalSide(GeometryRoutePosition loc) => loc.Traversal.Direction == TrackTravelDirection.Forward ? source.Side :
             source.Side == EvaluationSide.Left ? EvaluationSide.Right : EvaluationSide.Left;
         foreach (var car in train.Cars)
