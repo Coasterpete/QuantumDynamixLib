@@ -46,6 +46,34 @@ public class EngineeringSessionTests
         Assert.AreEqual(System.Math.Sin(0.25), Get(banked.At(new(5))).Track.BankedFrame.Left.Z, 1e-12);
     }
     [TestMethod]
+    public void ReservationTrialsForkAndKeepTheFullReplayBudget()
+    {
+        var track = Get(new TrackEditor().Build(Line(), Settings));
+        var builder = new RideBuilder(RoutePlan.Forward(track), Train(), Profile with { MaximumEvents = 4 });
+        var command = new RideBlockReservationEvent(0.25, 3, "train", "main");
+        var model = Get(builder.Schedule(command).Build(new(1, 1)));
+        var session = Get(model.Start(Run()));
+        session.AdvanceTo(new(0.125), 100);
+        var checkpoint = session.Capture();
+        var before = session.Latest;
+        Assert.AreEqual(EngineeringAdvanceStatus.WorkLimit, session.AdvanceTo(new(0.25), 4).Clock.Status);
+        Assert.AreSame(before, session.Latest);
+        foreach (var branch in new[] { session, Get(model.Restore(checkpoint, "fork")) })
+        {
+            var report = branch.AdvanceTo(new(0.25), 100);
+            Assert.AreEqual(4L, report.Work.EventEvaluations);
+            var accepted = branch.Latest;
+            Assert.AreEqual("train", accepted.Blocks[0].ReservedTrainId);
+            Assert.AreEqual(2, accepted.Operations.Count);
+            Assert.IsInstanceOfType<RideLocalizationEvent>(accepted.Operations[0].Event);
+            Assert.AreEqual(command, accepted.Operations[1].Event);
+            Assert.AreEqual(EngineeringAdvanceStatus.WorkLimit, branch.AdvanceTo(new(0.375), 100).Clock.Status);
+            Assert.AreSame(accepted, branch.Latest);
+            Assert.IsNull(before.Blocks[0].ReservedTrainId);
+        }
+    }
+
+    [TestMethod]
     public void ClockRetainsPrefixAndRestoresDeterministically()
     {
         var m = Make(1);

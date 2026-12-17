@@ -9,6 +9,24 @@ namespace QuantumDynamix.Tests;
 public sealed class MathTests
 {
     [TestMethod]
+    public void NormalizationPreservesScalarDivisionAndReductionBits()
+    {
+        foreach (double scale in new[] { double.Epsilon, 1e-300, 1.0, 1e200, double.MaxValue })
+        {
+            var q = new Quaterniond(-scale, scale / 3, -0.0, scale / 7);
+            var s = q / scale;
+            var expected = s / System.Math.Sqrt(s.W * s.W + s.X * s.X + s.Y * s.Y + s.Z * s.Z);
+            var actual = q.Normalized();
+            Bits(expected.W, actual.W);
+            Bits(expected.X, actual.X);
+            Bits(expected.Y, actual.Y);
+            Bits(expected.Z, actual.Z);
+        }
+        static void Bits(double a, double b) =>
+            Assert.AreEqual(BitConverter.DoubleToInt64Bits(a), BitConverter.DoubleToInt64Bits(b));
+    }
+
+    [TestMethod]
     public void VectorArithmeticUsesRightHandedCrossProduct()
     {
         Assert.AreEqual(Vector3d.UnitZ, Vector3d.Cross(Vector3d.UnitX, Vector3d.UnitY));

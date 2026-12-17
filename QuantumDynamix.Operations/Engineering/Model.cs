@@ -24,6 +24,8 @@ namespace QuantumDynamix.Engineering;
 /// <summary>Immutable prepared route and vehicle ready for independent sessions.</summary>
 public sealed class EngineeringModel
 {
+    internal IReadOnlyDictionary<string, CarUse> Cars { get; }
+    internal IReadOnlyDictionary<string, BogieUse> Bogies { get; }
     internal ModelDesign Design { get; }
     /// <summary>Identity of the accepted input.</summary>
     public Revisions Revision => Design.Revision;
@@ -86,6 +88,8 @@ public sealed class EngineeringModel
             Require(car.Design.MassKilograms > 0 && double.IsFinite(car.Design.MassKilograms) && car.MassStationOffsetMetres >= -t.RearExtentMetres && car.MassStationOffsetMetres <= t.FrontExtentMetres, car.Id);
             Require(car.FrontBogie != car.RearBogie && bogies.Any(b => b.Id == car.FrontBogie) && bogies.Any(b => b.Id == car.RearBogie), car.Id, Problem.MissingGuide);
         }
+        Cars = cars.ToDictionary(c => c.Id);
+        Bogies = bogies.ToDictionary(b => b.Id);
         var drivers = p.Chords.Select(c => c.CarId).Concat(p.Joints.Select(j => j.CarId)).Order();
         Require(Profile.Fidelity == EngineeringFidelity.LevelA ? !drivers.Any() && p.Wheels.Count == 0 :
             drivers.SequenceEqual(cars.Select(c => c.Id).Order()) && p.PositionToleranceMetres > 0 && double.IsFinite(p.PositionToleranceMetres), "placement", Problem.Unsupported);
@@ -139,11 +143,19 @@ public sealed class EngineeringModel
         Straight = Identity && v[0].Track.Heartline.Heartline.ControlPoints.Count == 2 && v[0].Track.Design.BankRadians == null;
         Require(s.Devices.All(x => TrackEditor.Stable(x.Profile) && x.StartStationMetres >= 0 && x.EndStationMetres <= start), "device", Problem.Unsupported);
         Devices = new(s.Devices, s.Overlap);
+        // Sharing is scoped to this frozen route, quadrature and seam tolerance.
+        var guides = new List<(IReadOnlyList<string> Rails, KinematicWheelPath Path)>();
         foreach (var w in p.Wheels)
         {
             token.ThrowIfCancellationRequested();
             Require(bogies.Any(b => b.Id == w.BogieId && b.Design.Wheels.Any(a => a.Id == w.WheelId)), w.WheelId, Problem.MissingGuide);
-            Paths.Add((w.BogieId, w.WheelId), new(Route, w.RailIdsByVisit, p.PositionToleranceMetres, p.WheelLength));
+            var path = guides.FirstOrDefault(g => g.Rails.SequenceEqual(w.RailIdsByVisit)).Path;
+            if (path == null)
+            {
+                path = new(Route, w.RailIdsByVisit, p.PositionToleranceMetres, p.WheelLength);
+                guides.Add((w.RailIdsByVisit, path));
+            }
+            Paths.Add((w.BogieId, w.WheelId), path);
         }
         foreach (var b in bogies)
         {

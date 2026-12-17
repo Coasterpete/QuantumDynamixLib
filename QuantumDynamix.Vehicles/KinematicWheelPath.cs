@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using QuantumDynamix.Geometry;
 using QuantumDynamix.Math;
 using QuantumDynamix.Math.Numerics;
@@ -28,6 +29,8 @@ public sealed class KinematicWheelPath
     private readonly double[] entryDistances;
     private readonly double[] visitStarts;
     private readonly string[] railIds;
+    private sealed record Anchor(long RouteBits, double Distance);
+    private Anchor? anchor;
 
     /// <summary>Route whose visits and geometry revisions back this path.</summary>
     public GeometryBackedRoute Route { get; }
@@ -112,13 +115,35 @@ public sealed class KinematicWheelPath
         // Use atan2 to retain resolution for near-parallel directions.
         double alignment = System.Math.Atan2(Vector3d.Cross(rolling, tangent).Length, System.Math.Abs(dot));
         if (residual > positionToleranceMetres || alignment > rollingAlignmentToleranceRadians) { return null; }
-        double travel = routeMetres == referenceRouteMetres ? 0 : Distance(current) - Distance(reference);
+        double travel = routeMetres == referenceRouteMetres ? 0 : Distance(current) - ReferenceDistance(referenceRouteMetres, reference);
         if (routeMetres != referenceRouteMetres && (travel == 0 || System.Math.Sign(travel) != System.Math.Sign(routeMetres - referenceRouteMetres)))
         { return null; }
         double phase = referencePhaseRadians + System.Math.Sign(dot) * travel / rollingRadiusMetres;
         if (!double.IsFinite(phase) || travel != 0 && phase == referencePhaseRadians) { return null; }
         var orientation = (mount.Orientation * Quaterniond.FromAxisAngle(Vector3d.UnitX, phase)).Normalized();
         return new(current, new(mount.Position, orientation), travel, phase, residual);
+    }
+
+    // One immutable phase anchor per prepared path. The visit and geometry
+    // revision are fixed by the path and the exact route coordinate.
+    private double ReferenceDistance(double routeMetres, GeometryRoutePosition position)
+    {
+        long bits = BitConverter.DoubleToInt64Bits(routeMetres);
+        var saved = Volatile.Read(ref anchor);
+        if (saved?.RouteBits == bits) return saved.Distance;
+
+        double distance = Distance(position);
+        if (saved == null)
+        {
+            int i = position.VisitIndex;
+            var rails = Route.BindingAt(i).Rails;
+            // Only memoize a callback-free centreline. Section roll is not
+            // used by the distance map. Current tread admission still runs.
+            if (rails.Track.UsesDefaultBank && rails.Track.Offsets.IsBuiltInConstant
+                && rails.Arrangement.GetRail(railIds[i]).Offsets.IsBuiltInConstant)
+                Interlocked.CompareExchange(ref anchor, new Anchor(bits, distance), null);
+        }
+        return distance;
     }
 
     private double Distance(GeometryRoutePosition position)

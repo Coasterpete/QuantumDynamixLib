@@ -129,15 +129,20 @@ public sealed class EngineeringSession
         var location = model.Route.Footprint(x - t.RearExtentMetres, x + t.FrontExtentMetres);
         if (state.Direction == TrackTravelDirection.Reverse)
             Require(d.Service.Reverse == ReverseRule.AllowOnEnabledEdges && location.Spans.All(span => d.Route.Visits.First(v => v.Edge.Id == span.Traversal.EdgeId).Edge.AllowsReverse), "reverse", Problem.EntryDenied);
-        // With no commands or station dwell, localization fully determines this single train's block state.
-        RideOperationalEvent[] history = d.Service.Events.Count == 0 && d.Service.Stations.Count == 0 ? [] : before?.History ?? [];
-        var events = history.Append<RideOperationalEvent>(new RideLocalizationEvent(time, -1, t.Id, location))
-            .Concat(d.Service.Events.Where(e => e.TimeSeconds == time)).ToArray();
-        Require(events.Length <= d.Profile.MaximumEvents, "events", Problem.WorkExhausted);
-        meter.Events(events.Length);
-        var replay = RideOperations.Replay(model.Graph, events, d.Profile.MaximumEvents, token);
+        var commands = d.Service.Events;
+        bool retain = commands.Count != 0 || d.Service.Stations.Count != 0;
+        int first = before?.NextCommand ?? 0;
+        int next = first;
+        while (next < commands.Count && commands[next].TimeSeconds == time) next++;
+        // Charge the full logical replay even though its accepted prefix is frozen.
+        long count = (retain ? before?.EventCount ?? 0 : 0) + 1L + (next - first);
+        Require(count <= d.Profile.MaximumEvents, "events", Problem.WorkExhausted);
+        meter.Events((int)count);
+        var operations = new RideOperations.SessionState(model.Graph, retain ? before?.Operations : null,
+            new(time, -1, t.Id, location), commands, first, next, token);
         token.ThrowIfCancellationRequested();
-        var latest = Copy(replay.Events.Skip(history.Length));
+        var replay = operations.Result;
+        var latest = replay.Events;
         Require(replay.Status == RideReplayStatus.Complete && latest.All(e => e.Status == RideEventStatus.Applied), "operations", Problem.EntryDenied, latest.FirstOrDefault(e => e.Status != RideEventStatus.Applied).Status.ToString());
         Require(replay.FaultReason == null || state.VelocityMetresPerSecond == 0, "fault", Problem.EntryDenied);
         foreach (var block in replay.Blocks)
@@ -171,7 +176,7 @@ public sealed class EngineeringSession
         var frame = new EngineeringFrame(model, origin, state, acceleration, before?.Frame, Copy(effort.Devices.Select(e => new DeviceReading(e, path == null))),
             replay, latest, branches, origins, status, meter, token);
         token.ThrowIfCancellationRequested();
-        return new(state, frame, events, branches, origins);
+        return new(state, frame, operations, (int)count, next, branches, origins);
     }
     /// <summary>Advances toward the requested time within a positive work limit.</summary>
     public AdvanceReport AdvanceTo(TimePoint target, int workLimit, CancellationToken token = default) => Advance(target, workLimit, false, token);
@@ -189,8 +194,9 @@ public sealed class EngineeringSession
             {
                 var state = c.State.State;
                 double end = c.EndLimitSeconds;
-                foreach (var e in model.Design.Service.Events)
-                    if (e.TimeSeconds > state.TimeSeconds) { end = System.Math.Min(end, e.TimeSeconds); break; }
+                var commands = model.Design.Service.Events;
+                if (c.State.NextCommand < commands.Count)
+                    end = System.Math.Min(end, commands[c.State.NextCommand].TimeSeconds);
                 PrescribedPathState next;
                 string status;
                 if (path != null)

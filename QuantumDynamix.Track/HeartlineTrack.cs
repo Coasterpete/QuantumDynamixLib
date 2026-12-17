@@ -75,6 +75,7 @@ public sealed class HeartlineTrack
     public RotationMinimizingFrames Frames { get; }
     /// <summary>Authored roll profile in radians.</summary>
     public IScalarFunction Banking { get; }
+    internal bool UsesDefaultBank { get; }
     /// <summary>Local displacement profiles in metres.</summary>
     public TrackOffsetProfile Offsets { get; }
     /// <summary>Named references on the track.</summary>
@@ -95,6 +96,7 @@ public sealed class HeartlineTrack
         Heartline = heartlineStations.Curve;
         HeartlineStations = heartlineStations;
         Frames = new(Heartline, initialUp, frameAngularTolerance);
+        UsesDefaultBank = banking is null;
         Banking = banking ?? new CustomFunction(0, HeartlineStations.Length, (_, _) => new(0));
         Offsets = offsets;
         foreach (IScalarFunction function in new[] { Banking, offsets.Forward, offsets.Left, offsets.Up })

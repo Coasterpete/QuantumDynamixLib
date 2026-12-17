@@ -211,6 +211,29 @@ public static class RideOperations
         };
     }
 
+    // Model admission sorts and validates commands. Each accepted time starts with
+    // one localization (order -1). A failed trial can only mutate its private copy.
+    internal sealed class SessionState
+    {
+        private readonly ReplayState state;
+        internal RideReplayResult Result { get; }
+
+        internal SessionState(RideRouteGraph graph, SessionState? previous, RideLocalizationEvent location,
+            IReadOnlyList<RideOperationalEvent> commands, int start, int end, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            state = previous == null ? new ReplayState(graph) : new ReplayState(previous.state);
+            var batch = new List<RideEventResult>(1 + (end - start)) { new(location, state.Apply(location)) };
+            for (int i = start; i < end; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var item = commands[i];
+                batch.Add(new(item, state.Apply(item)));
+            }
+            Result = state.Finish(RideReplayStatus.Complete, batch);
+        }
+    }
+
     private sealed class ReplayState
     {
         private readonly RideRouteGraph graph;
