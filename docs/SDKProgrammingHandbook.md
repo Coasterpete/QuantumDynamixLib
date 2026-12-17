@@ -2,6 +2,43 @@
 
 ## SDK programming handbook
 
+### Start with a complete engineering run
+
+Use the [standalone consumer](../tools/EngineeringConsumer/Program.cs) with a matched Release pair. From the checkout root in PowerShell, run
+
+```powershell
+dotnet run --project tools/EngineeringConsumer -c Release "-p:SdkDirectory=$pwd/artifacts/m5/sdk" -- --benchmark
+```
+
+The project has two assembly references and no SDK project references. You can copy its project and Program.cs together and pass the absolute directory containing the DLLs and XML. Omit `--benchmark` for the checks alone. The fixture tolerances are numerical regression inputs. Choose settings for your own acceptance criteria.
+
+Import `QuantumDynamix.Engineering`. Start with `TrackDesign.Straight` and `FixedRail`, or supply a continuous spline with a bank profile. In the following excerpt the caller supplies the rail arrangement and geometry settings.
+
+```csharp
+var editor = new TrackEditor();
+var line = TrackDesign.Straight("line", 100, rails);
+var result = editor.Build(line, settings);
+if (!result.TryGet(out var track))
+{
+    Console.WriteLine(result.Failure);
+    return;
+}
+var route = RoutePlan.Forward(track, allowsReverse: true);
+var train = Consist.SingleCar("T", 250, 2, new SeatDesign("front", RigidPose3d.Identity));
+var builder = new RideBuilder(route, train, profile).AddDevice(drive);
+var prepared = builder.Build(new Revisions(1, 1), PlacementPlan.SingleChord(4, 1e-9));
+```
+
+The car occurrence is named `car`. Its front pin is at the route reference and its rear pin lies one wheelbase behind it on the straight. A 4 m search behind a 10 m lead brackets the 8 m root. The author must supply a unique crossing and a conservative train footprint. Shared bogies reuse an occurrence ID. For two-pin fits orient attachment +X toward the second pin. The example exercises both placements and computes wheel rotation from its individual guide travel.
+
+Use `TrackEditor.Apply` with the current revision and a strictly newer submission number. Retain the same settings objects to reuse prepared geometry on marker edits. Replacing rails can reuse the heartline. Spline and bank edits rebuild affected geometry. Rebuild the route and model to adopt a new revision. Running sessions keep their snapshot. Use the existing spline and FVD operations below for edits and previews. Only submit independently checked fitted curves.
+
+`MotionPlan.OnPath` integrates fixed-offset masses on an identity-mapped open path. A drive can change the speed. `MotionPlan.Timed` uses a time profile from elapsed zero and reports device demand only. Never add demand to a prescribed acceleration. Route distance increases through ordered visits. Reversing reduces position and increases travelled distance. Stops and device transitions can split a nominal tick. Station dwell and reservations use explicit operating events. Entry denial preserves the accepted prefix and supplies no physical braking model.
+
+Check `AdvanceReport.Clock.Status` and accepted time before reading `Latest`. Drain a positive-capacity recorder with `TryRead` to prevent backpressure. Use a single writer. Capture and restore against the same prepared model with a distinct run ID. The restored session inherits pause state and starts with an empty output queue. Restart returns an independent run from the initial inputs.
+
+Each chassis or seat query returns an `EngineeringResult<MotionReading>`. A successful pose can still have unavailable derivatives. Inspect each channel's validity and reason before accessing its nullable value. Sensor orientation maps local to world. Subtract world gravity before rotating acceleration into the sensor frame. For a radius of 10 m and speed of 4 m/s, angular speed is 0.4 rad/s. An inside seat at 9 m radius experiences 9 × 0.4² = 1.44 m/s² inward. The repeated-visit consumer checks this analytically. See the [M5 report](M5Implementation.md) for the tested domain and open gates.
+
 Use the matching QuantumDynamixLib and QuantumDynamix.Mathematics DLLs from the same SDK distribution. Reference both in a .NET 10 console or application project. Keep the XML API files beside the DLLs for IntelliSense. Each example below is an independent Program.cs. The engineering SDK can be consumed by an application without changing the application’s UI framework or graphics device.
 
 The SDK uses right-handed coordinates and FP64 arithmetic. Spatial positions are in metres. C# example parameters such as speed, angular rate, gravity, and force use the units named by their types and properties. Use local simulation coordinates when an absolute datum falls outside the resolution needed for clearances, attachment offsets, or small motions. For engineering calculations, check status, coverage, and residuals before consuming the result.
