@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.Intrinsics;
 
 namespace QuantumDynamix.Math;
 
@@ -43,6 +44,16 @@ public readonly record struct Quaterniond
         if (scale == 0)
         {
             throw new InvalidOperationException("The zero quaternion does not represent an orientation.");
+        }
+
+        // Independent lanes only. Preserve scalar reduction order and both
+        // divisions (including subnormal scales) without reciprocal estimates.
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var v = Vector256.Create(W, X, Y, Z) / scale;
+            var squares = v * v;
+            var unit = v / System.Math.Sqrt(squares[0] + squares[1] + squares[2] + squares[3]);
+            return new(unit[0], unit[1], unit[2], unit[3]);
         }
 
         Quaterniond scaled = this / scale;

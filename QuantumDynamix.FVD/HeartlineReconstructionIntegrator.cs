@@ -9,7 +9,19 @@ namespace QuantumDynamix.FVD;
 internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionInputs inputs,
     HeartlineReconstructionSettings settings, ReconstructionWork work)
 {
-    private readonly List<HeartlineIntegratedPiece> pieces = new();
+    // Fixed pages avoid repeated large-array growth. Only the final compact
+    // snapshot escapes the integrator, including on a partial preview.
+    private const int PageSize = 128;
+    private readonly List<HeartlineIntegratedPiece[]> pages = new();
+    private int used;
+
+    private void Append(in HeartlineIntegratedPiece piece)
+    {
+        int slot = used % PageSize;
+        if (slot == 0) pages.Add(new HeartlineIntegratedPiece[PageSize]);
+        pages[^1][slot] = piece;
+        used++;
+    }
     private HeartlinePieceBuffer retained;
     private double positionError;
     private double angularError;
@@ -25,7 +37,7 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
     }
 
     internal double AcceptedStation => station;
-    private int PieceCount => retained.Pieces.Length + pieces.Count;
+    private int PieceCount => retained.Pieces.Length + used;
 
     internal void Advance(RigidPose3d initial, double through, CheckpointState? checkpoint = null,
         HeartlinePieceBuffer prefix = default, Action<CheckpointState>? save = null)
@@ -133,8 +145,8 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
                                     }
                                     curvatureResidual = System.Math.Max(curvatureResidual, localCurvature);
                                     rollResidual = System.Math.Max(rollResidual, localRoll);
-                                    pieces.Add(new(first, offset, midOffset, quadratureBudget));
-                                    pieces.Add(new(second, midOffset, endOffset, quadratureBudget));
+                                    Append(new(first, offset, midOffset, quadratureBudget));
+                                    Append(new(second, midOffset, endOffset, quadratureBudget));
                                     offset = endOffset;
                                     rotation = second.EndRotation;
                                     station = end;
@@ -195,20 +207,26 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
 
     private HeartlinePieceBuffer PublishPieces()
     {
-        if (pieces.Count == 0) { return retained; }
+        if (used == 0) { return retained; }
         var published = new HeartlineIntegratedPiece[PieceCount];
         var ends = new double[published.Length];
         retained.Pieces.Span.CopyTo(published);
         retained.Ends.Span.CopyTo(ends);
         int prefix = retained.Pieces.Length;
-        pieces.CopyTo(published, prefix);
+        int offset = prefix;
+        foreach (var page in pages)
+        {
+            int length = System.Math.Min(PageSize, published.Length - offset);
+            page.AsSpan(0, length).CopyTo(published.AsSpan(offset));
+            offset += length;
+        }
         for (int i = prefix; i < published.Length; i++) { ends[i] = published[i].Rotation.End; }
         return new(published, ends);
     }
 
     private Vector3d Omega(double station, EvaluationSide side = EvaluationSide.Right) => inputs.Target(station, side, work).AngularVelocity;
 
-    private void Probe(HeartlineRotationPiece first, HeartlineRotationPiece second, out double curvature, out double roll)
+    private void Probe(in HeartlineRotationPiece first, in HeartlineRotationPiece second, out double curvature, out double roll)
     {
         double curvatureMaximum = 0;
         double rollMaximum = 0;
@@ -217,7 +235,7 @@ internal sealed class HeartlineReconstructionIntegrator(HeartlineReconstructionI
         curvature = curvatureMaximum;
         roll = rollMaximum;
 
-        void ProbePiece(HeartlineRotationPiece piece)
+        void ProbePiece(in HeartlineRotationPiece piece)
         {
             // Interior probes offset from the Runge–Kutta stages as well as at the half-piece.
             ReadOnlySpan<double> fractions = [0.21132486540518713, 0.5, 0.7886751345948129];
