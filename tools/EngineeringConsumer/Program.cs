@@ -118,7 +118,7 @@ static void CheckMechanisms()
     Console.WriteLine("Shared bogie, reservation denial, atomic retry and accepted crossing passed.");
 }
 
-static void CheckRepeatedVisit()
+static void CheckRepeatedVisit(bool print = true)
 {
     var section = new RailCrossSection([SplineCurve3d.Clamped([new(0, -0.1, 0), new(0, 0.1, 0)], 1)]);
     var rails = new RailArrangement([TrackDesign.FixedRail("left", new(0, 0.5, 0), 16, section),
@@ -152,7 +152,7 @@ static void CheckRepeatedVisit()
     Check(report.Clock.Status == EngineeringAdvanceStatus.ReachedTarget, report.ToString());
     var seat = Get(session.Latest.Seat("car", "inside"));
     Check(seat.Location.VisitIndex == 4 && Math.Abs(seat.LocalSpecificForceMetresPerSecondSquared.Value!.Value.Y - 1.44) < 1e-8, "repeat");
-    Console.WriteLine("Repeated circular visit and offset seat passed.");
+    if (print) Console.WriteLine("Repeated circular visit and offset seat passed.");
 }
 
 static void Scale()
@@ -176,6 +176,8 @@ static void Scale()
     var section = new RailCrossSection([SplineCurve3d.Clamped([new(0, -0.1, 0), new(0, 0.1, 0)], 1)]);
     RailArrangement Rails(double offset) => new([TrackDesign.FixedRail("left", new(0, offset, 0), 3000, section),
         TrackDesign.FixedRail("right", new(0, -0.5, 0), 3000, section)]);
+    for (int i = 0; i <= 30; i++)
+        Measure("repeat", i, () => CheckRepeatedVisit(false), () => 0, () => default);
     var line = TrackDesign.Straight("line", 3000, Rails(0.5));
     var settings = new GeometrySettings(new(), 1e-8, new(1e-8, 1e-7, 1e-7, 1e-7, 1e-10, 1e-8), false);
     var track = Get(new TrackEditor().Build(line, settings));
@@ -243,7 +245,12 @@ static void Scale()
     }
 }
 
-if (args.Contains("--scale")) { Scale(); return; }
+if (args.Contains("--scale"))
+{
+    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+    Scale();
+    return;
+}
 var watch = Stopwatch.StartNew();
 Run(true);
 Console.WriteLine($"First invocation including console output {watch.Elapsed.TotalMilliseconds:F3} ms");

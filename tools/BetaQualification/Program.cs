@@ -25,15 +25,15 @@ if (args is ["smoke"])
     return;
 }
 
-if (args.Length is not (2 or 3) || args[0] is not ("preview" or "fit") || !int.TryParse(args[1], out int count) || count < 1)
-{ throw new ArgumentException("Use 'smoke', 'preview <warm edits per window> [Distance|Time]' or 'fit <warm repetitions> [Distance|Time]'."); }
+if (args.Length is not (2 or 3) || args[0] is not ("preview" or "fit" or "mixed" or "first") || !int.TryParse(args[1], out int count) || count < 1)
+{ throw new ArgumentException("Use 'smoke', 'preview|mixed|first <warm edits per window> [Distance|Time]' or 'fit <warm repetitions> [Distance|Time]'."); }
 ProfileDomain? domain = args.Length == 2 ? null : args[2] switch
 {
     "Distance" => ProfileDomain.Distance,
     "Time" => ProfileDomain.Time,
     _ => throw new ArgumentException("The profile domain must be Distance or Time.")
 };
-PreviewBenchmark.Run(count, domain, fitOnly: args[0] == "fit");
+PreviewBenchmark.Run(count, domain, args[0]);
 
 internal static class PreviewBenchmark
 {
@@ -47,7 +47,7 @@ internal static class PreviewBenchmark
         MinimumForwardSpeedMetresPerSecond = 1e-4, MaximumStepMetres = 1, MaximumWork = 8_000_000
     };
 
-    internal static void Run(int count, ProfileDomain? onlyDomain, bool fitOnly)
+    internal static void Run(int count, ProfileDomain? onlyDomain, string mode)
     {
         using Process process = Process.GetCurrentProcess();
         Console.Error.WriteLine($"{RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}");
@@ -61,7 +61,39 @@ internal static class PreviewBenchmark
             int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
             TimeSpan pauses = GC.GetTotalPauseDuration();
             var fixture = new Fixture(domain);
-            if (fitOnly)
+            if (mode == "first")
+            {
+                Measure(new(), domain, new(0, 100), "cold", 0, fixture, 0, process);
+                ReportGc(domain, gen0, gen1, gen2, pauses);
+                continue;
+            }
+            if (mode == "mixed")
+            {
+                var mixed = new FvdPreviewSession();
+                int[] order = [5, 3, 0, 3, 5, 0];
+                for (int i = 1; i <= count; i++)
+                {
+                    int regionIndex = order[(i - 1) % order.Length];
+                    var window = new FvdPreviewWindow(regionIndex * 100, (regionIndex + 1) * 100);
+                    var measured = Measure(mixed, domain, window, "mixed", i, fixture, regionIndex, process);
+                    if (!measured.Complete) throw new InvalidOperationException("Incomplete mixed preview");
+                    long bytes = GC.GetTotalAllocatedBytes(true);
+                    long start = Stopwatch.GetTimestamp();
+                    var request = fixture.Edit(regionIndex, i % 2 == 1 ? 0.005 : 0.01);
+                    var full = HeartlineReconstructor.Reconstruct(request, Settings);
+                    var output = new ReconstructedHeartlineSample[401];
+                    for (int j = 0; j < output.Length; j++) output[j] = full.Evaluate(window.StartMetres + j * 0.25);
+                    double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    bytes = GC.GetTotalAllocatedBytes(true) - bytes;
+                    process.Refresh();
+                    Console.WriteLine($"{domain},{window.StartMetres},full,{i},Complete,0,600,0,,{ms:R},{bytes},{process.PeakWorkingSet64},{full.Diagnostics.WorkUsed},0,,");
+                    GC.KeepAlive(output);
+                    CheckFresh(mixed.Current, request, window, full);
+                }
+                ReportGc(domain, gen0, gen1, gen2, pauses);
+                continue;
+            }
+            if (mode == "fit")
             {
                 MeasureFit(domain, fixture, process, 0, "verified-fit-cold");
                 for (int i = 1; i <= count; i++) { MeasureFit(domain, fixture, process, i, "verified-fit-warm"); }
@@ -98,7 +130,7 @@ internal static class PreviewBenchmark
 
     private static void ReportGc(ProfileDomain domain, int gen0, int gen1, int gen2, TimeSpan pauses) =>
         Console.Error.WriteLine($"{domain} GC {GC.CollectionCount(0) - gen0}/{GC.CollectionCount(1) - gen1}/{GC.CollectionCount(2) - gen2}, " +
-            $"pauses {(GC.GetTotalPauseDuration() - pauses).TotalMilliseconds:F3} ms including cold and verified fit");
+            $"pauses {(GC.GetTotalPauseDuration() - pauses).TotalMilliseconds:F3} ms for entire series");
 
     private static (bool Complete, double Elapsed) Measure(FvdPreviewSession session, ProfileDomain domain,
         FvdPreviewWindow window, string mode, int run, Fixture fixture, int region, Process process)
@@ -126,10 +158,11 @@ internal static class PreviewBenchmark
         return (result.Status == FvdPreviewStatus.Complete && failures == 0, consumer);
     }
 
-    private static void CheckFresh(FvdPreviewResult? preview, HeartlineReconstructionRequest request, FvdPreviewWindow window)
+    private static void CheckFresh(FvdPreviewResult? preview, HeartlineReconstructionRequest request, FvdPreviewWindow window, ReconstructedHeartline? reference = null)
     {
         if (preview?.Status != FvdPreviewStatus.Complete) { return; }
-        var full = HeartlineReconstructor.Reconstruct(request, Settings);
+        var full = reference ?? HeartlineReconstructor.Reconstruct(request, Settings);
+        double maxPosition = 0;
         for (int i = 0; i <= 400; i++)
         {
             double station = window.StartMetres + i * 0.25;
@@ -139,6 +172,8 @@ internal static class PreviewBenchmark
         Check(window.EndMetres, EvaluationSide.Left);
         if (preview.Coverage!.Value.LeftAtStart) { Check(window.StartMetres, EvaluationSide.Left); }
         if (preview.Coverage.Value.RightAtEnd) { Check(window.EndMetres, EvaluationSide.Right); }
+
+        Console.Error.WriteLine($"Maximum position difference (m) {maxPosition:R}");
 
         void Check(double station, EvaluationSide side)
         {
@@ -154,6 +189,7 @@ internal static class PreviewBenchmark
                 || MathBcl.Abs(expected.LateralCoordinateAccelerationMetresPerSecondSquared - actual.LateralCoordinateAccelerationMetresPerSecondSquared) > 5e-4
                 || MathBcl.Abs(expected.VerticalCoordinateAccelerationMetresPerSecondSquared - actual.VerticalCoordinateAccelerationMetresPerSecondSquared) > 5e-4)
             { throw new InvalidOperationException($"Window comparison failed at {station:R} m ({side})."); }
+            maxPosition = MathBcl.Max(maxPosition, (expected.UnbankedFrame.Position - actual.UnbankedFrame.Position).Length);
         }
     }
 
